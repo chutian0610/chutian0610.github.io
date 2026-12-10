@@ -1,0 +1,1054 @@
+<!doctype html><html lang=zh-cn><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name=robots content="noodp"><title>RDD 的算子：map 是怎么变成 MapPartitionsRDD 的 - Victor's Code Journey</title><meta name=Description content="钻进 RDD 内部：map 和 filter 各自做了什么、MapPartitionsRDD 如何接管分区与执行、血缘在内存里到底长什么样。附两个真实调用栈——Driver 侧只造对象，Executor 侧才动数据。"><meta property="og:url" content="http://www.victorchu.info/posts/2026/12/d3f8a1c7/"><meta property="og:site_name" content="Victor's Code Journey"><meta property="og:title" content="RDD 的算子：map 是怎么变成 MapPartitionsRDD 的"><meta property="og:description" content="钻进 RDD 内部：map 和 filter 各自做了什么、MapPartitionsRDD 如何接管分区与执行、血缘在内存里到底长什么样。附两个真实调用栈——Driver 侧只造对象，Executor 侧才动数据。"><meta property="og:locale" content="zh_cn"><meta property="og:type" content="article"><meta property="article:section" content="posts"><meta property="article:published_time" content="2026-12-10T10:55:41+08:00"><meta property="article:modified_time" content="2026-12-10T17:55:00+08:00"><meta property="article:tag" content="Spark"><meta property="article:tag" content="Big Data"><meta property="article:tag" content="JVM"><meta property="og:image" content="http://www.victorchu.info/blog-solid.svg"><meta property="og:see_also" content="http://www.victorchu.info/posts/2025/08/7274c97b/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/47afd189/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/71be9370/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/c4bb4c7d/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/be93470d/"><meta name=twitter:card content="summary_large_image"><meta name=twitter:image content="http://www.victorchu.info/blog-solid.svg"><meta name=twitter:title content="RDD 的算子：map 是怎么变成 MapPartitionsRDD 的"><meta name=twitter:description content="钻进 RDD 内部：map 和 filter 各自做了什么、MapPartitionsRDD 如何接管分区与执行、血缘在内存里到底长什么样。附两个真实调用栈——Driver 侧只造对象，Executor 侧才动数据。"><meta name=application-name content="Victor's Code Journey"><meta name=apple-mobile-web-app-title content="Victor's Code Journey"><meta name=theme-color content="#f8f8f8"><link rel="shortcut icon" type=image/x-icon href=/favicon.ico><link rel=icon type=image/png sizes=32x32 href=/favicon-32x32.png><link rel=icon type=image/png sizes=16x16 href=/favicon-16x16.png><link rel=apple-touch-icon sizes=180x180 href=/apple-touch-icon.png><link rel=canonical href=http://www.victorchu.info/posts/2026/12/d3f8a1c7/><link rel=prev href=http://www.victorchu.info/posts/2026/12/be93470d/><link rel=next href=http://www.victorchu.info/posts/2026/12/c4bb4c7d/><link rel=stylesheet href=/css/main.min.9b93a0246d9ea70fea71f5f1a0c75db3.css integrity="md5-m5OgJG2epw/qcfXxoMddsw=="><link rel=stylesheet href=/css/style.min.675564b84038a1267b4387e49073d656.css integrity="md5-Z1VkuEA4oSZ7Q4fkkHPWVg=="><script type=application/ld+json>{"@context":"https://schema.org","@type":"BlogPosting","headline":"RDD 的算子：map 是怎么变成 MapPartitionsRDD 的","inLanguage":"zh-cn","mainEntityOfPage":{"@type":"WebPage","@id":"http://www.victorchu.info/posts/2026/12/d3f8a1c7/"},"image":[{"@type":"ImageObject","url":"http://www.victorchu.info/feature-images/algorithm.webp","width":800,"height":533}],"genre":"posts","keywords":["Spark","Big Data","JVM"],"wordcount":5734,"url":"http://www.victorchu.info/posts/2026/12/d3f8a1c7/","datePublished":"2026-12-10T10:55:41+08:00","dateModified":"2026-12-10T17:55:00+08:00","publisher":{"@type":"Organization","name":"victorchutian"},"author":[{"@type":"Person","name":"victorchutian","url":"http://www.victorchu.info/authors/victorchutian/"}],"description":"钻进 RDD 内部：map 和 filter 各自做了什么、MapPartitionsRDD 如何接管分区与执行、血缘在内存里到底长什么样。附两个真实调用栈——Driver 侧只造对象，Executor 侧才动数据。"}</script></head><body data-instant-intensity=viewport class="tw:flex tw:min-h-screen tw:flex-col"><script>function setTheme(e){document.body.setAttribute("theme",e),document.documentElement.className=e,document.documentElement.style.setProperty("color-scheme",e==="light"?"light":"dark"),e==="light"?document.documentElement.classList.remove("dark"):document.documentElement.classList.add("dark"),window.theme=e,window.isDark=window.theme!=="light"}function saveTheme(e){window.localStorage&&localStorage.setItem("theme",e)}function getMeta(e){const t=document.getElementsByTagName("meta");for(let n=0;n<t.length;n++)if(t[n].getAttribute("name")===e)return t[n];return""}if(window.localStorage&&localStorage.getItem("theme")){let e=localStorage.getItem("theme");e==="light"||e==="dark"?setTheme(e):setTheme(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}else"auto"==="light"||"auto"==="dark"?(setTheme("auto"),saveTheme("auto")):(saveTheme("auto"),setTheme(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"));let metaColors={light:"#f8f8f8",dark:"#161b22"};getMeta("theme-color").content=metaColors[document.body.getAttribute("theme")],window.switchThemeEventSet=new Set</script><div id=back-to-top></div><div id=mask></div><header class="desktop tw:print:hidden!" id=header-desktop><div class=header-wrapper><div class=header-title><a href=/ title="Victor's Code Journey"><img class="tw:inline tw:align-text-bottom tw:mr-1" src=/images/blog-solid.svg alt="Victor's Code Journey" height=32 width=32><span id=desktop-header-typeit class=typeit></span></a></div><div class=menu><div class=menu-inner><a class=menu-item href=/posts/>所有文章 </a><a class=menu-item href=/tags/>标签 </a><a class=menu-item href=/categories/>分类 </a><a class=menu-item href=/series/>系列 </a><a class=menu-item href=/about/>关于 </a><span class="menu-item delimiter"></span><span class="menu-item search" id=search-desktop>
+<input type=text placeholder="Search ..." id=search-input-desktop>
+<button class="search-button search-toggle" id=search-toggle-desktop title=搜索>
+<svg class="icon" viewBox="0 0 512 512"><path d="M505 442.7 405.3 343c-4.5-4.5-10.6-7-17-7H372c27.6-35.3 44-79.7 44-128C416 93.1 322.9.0 208 0S0 93.1.0 208s93.1 208 208 208c48.3.0 92.7-16.4 128-44v16.3c0 6.4 2.5 12.5 7 17l99.7 99.7c9.4 9.4 24.6 9.4 33.9.0l28.3-28.3c9.4-9.4 9.4-24.6.1-34zM208 336c-70.7.0-128-57.2-128-128 0-70.7 57.2-128 128-128 70.7.0 128 57.2 128 128 0 70.7-57.2 128-128 128z"/></svg>
+</button>
+<button class="search-button search-clear" id=search-clear-desktop title=清空>
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119 8 8 119 8 256s111 248 248 248 248-111 248-248S393 8 256 8zm121.6 313.1c4.7 4.7 4.7 12.3.0 17L338 377.6c-4.7 4.7-12.3 4.7-17 0L256 312l-65.1 65.6c-4.7 4.7-12.3 4.7-17 0L134.4 338c-4.7-4.7-4.7-12.3.0-17l65.6-65-65.6-65.1c-4.7-4.7-4.7-12.3.0-17l39.6-39.6c4.7-4.7 12.3-4.7 17 0l65 65.7 65.1-65.6c4.7-4.7 12.3-4.7 17 0l39.6 39.6c4.7 4.7 4.7 12.3.0 17L312 256l65.6 65.1z"/></svg>
+</button>
+<span class="search-button search-loading tw:animate-spin" id=search-loading-desktop><svg class="icon" viewBox="0 0 512 512"><path d="M304 48c0 26.51-21.49 48-48 48s-48-21.49-48-48 21.49-48 48-48 48 21.49 48 48zm-48 368c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zm208-208c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zM96 256c0-26.51-21.49-48-48-48S0 229.49.0 256s21.49 48 48 48 48-21.49 48-48zm12.922 99.078c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.491-48-48-48zm294.156.0c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.49-48-48-48zM108.922 60.922c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.491-48-48-48z"/></svg>
+</span></span><button class="menu-item theme-switch" aria-label=切换主题>
+<svg class="icon" viewBox="0 0 512 512"><path d="M8 256c0 136.966 111.033 248 248 248s248-111.034 248-248S392.966 8 256 8 8 119.033 8 256zm248 184V72c101.705.0 184 82.311 184 184 0 101.705-82.311 184-184 184z"/></svg></button></div></div></div></header><header class="mobile tw:print:hidden!" id=header-mobile><div class=header-container><div class=header-wrapper><div class=header-title><a href=/ title="Victor's Code Journey"><img class="tw:inline tw:align-text-bottom tw:mr-1" src=/images/blog-solid.svg alt="Victor's Code Journey" height=32 width=32><span id=mobile-header-typeit class=typeit></span></a></div><div class=menu-toggle id=menu-toggle-mobile><span></span><span></span><span></span></div></div><div class=menu id=menu-mobile><div class=search-wrapper><div class="search mobile" id=search-mobile><input type=text placeholder="Search ..." id=search-input-mobile>
+<button class="search-button search-toggle tw:h-10" id=search-toggle-mobile title=搜索>
+<svg class="icon" viewBox="0 0 512 512"><path d="M505 442.7 405.3 343c-4.5-4.5-10.6-7-17-7H372c27.6-35.3 44-79.7 44-128C416 93.1 322.9.0 208 0S0 93.1.0 208s93.1 208 208 208c48.3.0 92.7-16.4 128-44v16.3c0 6.4 2.5 12.5 7 17l99.7 99.7c9.4 9.4 24.6 9.4 33.9.0l28.3-28.3c9.4-9.4 9.4-24.6.1-34zM208 336c-70.7.0-128-57.2-128-128 0-70.7 57.2-128 128-128 70.7.0 128 57.2 128 128 0 70.7-57.2 128-128 128z"/></svg>
+</button>
+<button class="search-button search-clear tw:h-fit" id=search-clear-mobile title=清空>
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119 8 8 119 8 256s111 248 248 248 248-111 248-248S393 8 256 8zm121.6 313.1c4.7 4.7 4.7 12.3.0 17L338 377.6c-4.7 4.7-12.3 4.7-17 0L256 312l-65.1 65.6c-4.7 4.7-12.3 4.7-17 0L134.4 338c-4.7-4.7-4.7-12.3.0-17l65.6-65-65.6-65.1c-4.7-4.7-4.7-12.3.0-17l39.6-39.6c4.7-4.7 12.3-4.7 17 0l65 65.7 65.1-65.6c4.7-4.7 12.3-4.7 17 0l39.6 39.6c4.7 4.7 4.7 12.3.0 17L312 256l65.6 65.1z"/></svg>
+</button>
+<span class="search-button search-loading tw:animate-spin" id=search-loading-mobile><svg class="icon" viewBox="0 0 512 512"><path d="M304 48c0 26.51-21.49 48-48 48s-48-21.49-48-48 21.49-48 48-48 48 21.49 48 48zm-48 368c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zm208-208c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zM96 256c0-26.51-21.49-48-48-48S0 229.49.0 256s21.49 48 48 48 48-21.49 48-48zm12.922 99.078c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.491-48-48-48zm294.156.0c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.49-48-48-48zM108.922 60.922c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.491-48-48-48z"/></svg></span></div><button class=search-cancel id=search-cancel-mobile>
+取消</button></div><a class=menu-item href=/posts/ title>所有文章</a><a class=menu-item href=/tags/ title>标签</a><a class=menu-item href=/categories/ title>分类</a><a class=menu-item href=/series/ title>系列</a><a class=menu-item href=/about/ title>关于</a><button class="menu-item theme-switch tw:w-full" aria-label=切换主题>
+<svg class="icon" viewBox="0 0 512 512"><path d="M8 256c0 136.966 111.033 248 248 248s248-111.034 248-248S392.966 8 256 8 8 119.033 8 256zm248 184V72c101.705.0 184 82.311 184 184 0 101.705-82.311 184-184 184z"/></svg></button></div></div></header><div class="search-dropdown desktop"><div id=search-dropdown-desktop></div></div><div class="search-dropdown mobile"><div id=search-dropdown-mobile></div></div><main class="tw:mx-4 tw:flex-1"><div class="toc tw:print:hidden!" id=toc-auto><h2 class=toc-title>目录</h2><div class="toc-content always-active" id=toc-content-auto><nav id=TableOfContents><ul><li><a href=#一map-到底做了什么>一、map 到底做了什么</a><ul><li><a href=#11-三行代码四个动作>1.1 三行代码，四个动作</a></li><li><a href=#12-map-的家族同一副模板的六个变体>1.2 map 的家族：同一副模板的六个变体</a></li><li><a href=#13-map-什么时候真正执行>1.3 map 什么时候真正执行</a></li><li><a href=#14-map-的代价闭包要跟着-task-走>1.4 map 的代价：闭包要跟着 Task 走</a></li></ul></li><li><a href=#二mappartitionsrdd-接管了三件事>二、MapPartitionsRDD 接管了三件事</a></li><li><a href=#三血缘在内存里长什么样>三、血缘在内存里长什么样</a><ul><li><a href=#31-三种依赖三种分区映射>3.1 三种依赖，三种分区映射</a></li></ul></li><li><a href=#四两个调用栈>四、两个调用栈</a><ul><li><a href=#41-driver-侧只造对象>4.1 Driver 侧：只造对象</a></li><li><a href=#42-executor-侧数据在这里动>4.2 Executor 侧：数据在这里动</a></li><li><a href=#43-顺带发现sum-也会多建一个-rdd>4.3 顺带发现：<code>sum()</code> 也会多建一个 RDD</a></li></ul></li><li><a href=#参考资料>参考资料</a></li></ul></nav></div></div><dialog id=toc-dialog class="tw:max-w-full tw:w-full tw:max-h-full tw:h-full tw:ml-16"><div class="toc tw:mx-4 tw:max-w-full"><h2 class="tw:mx-0 tw:my-6 tw:uppercase tw:text-2xl">目录</h2><div class=toc-content><nav id=TableOfContents><ul><li><a href=#一map-到底做了什么>一、map 到底做了什么</a><ul><li><a href=#11-三行代码四个动作>1.1 三行代码，四个动作</a></li><li><a href=#12-map-的家族同一副模板的六个变体>1.2 map 的家族：同一副模板的六个变体</a></li><li><a href=#13-map-什么时候真正执行>1.3 map 什么时候真正执行</a></li><li><a href=#14-map-的代价闭包要跟着-task-走>1.4 map 的代价：闭包要跟着 Task 走</a></li></ul></li><li><a href=#二mappartitionsrdd-接管了三件事>二、MapPartitionsRDD 接管了三件事</a></li><li><a href=#三血缘在内存里长什么样>三、血缘在内存里长什么样</a><ul><li><a href=#31-三种依赖三种分区映射>3.1 三种依赖，三种分区映射</a></li></ul></li><li><a href=#四两个调用栈>四、两个调用栈</a><ul><li><a href=#41-driver-侧只造对象>4.1 Driver 侧：只造对象</a></li><li><a href=#42-executor-侧数据在这里动>4.2 Executor 侧：数据在这里动</a></li><li><a href=#43-顺带发现sum-也会多建一个-rdd>4.3 顺带发现：<code>sum()</code> 也会多建一个 RDD</a></li></ul></li><li><a href=#参考资料>参考资料</a></li></ul></nav></div></div></dialog><script>document.getElementsByTagName("main")[0].setAttribute("autoTOC","true")</script><article class="page single tw:print:w-full! tw:print:max-w-none! tw:print:m-0! tw:print:p-0!"><h1 class=single-title data-pagefind-meta=date:2026-12-10 data-pagefind-body>RDD 的算子：map 是怎么变成 MapPartitionsRDD 的</h1><div class=post-meta><div class=post-meta-line><span class=post-author><span class=author><span class=screen-reader-text></span><a href=http://www.victorchu.info/authors/victorchutian/>victorchutian</a></span>
+</span>&nbsp;<span class=post-category>收录于 </span>&nbsp;<span class=post-category>类别 <a href=/categories/spark/><svg class="icon" viewBox="0 0 512 512"><path d="M464 128H272l-54.63-54.63c-6-6-14.14-9.37-22.63-9.37H48C21.49 64 0 85.49.0 112v288c0 26.51 21.49 48 48 48h416c26.51.0 48-21.49 48-48V176c0-26.51-21.49-48-48-48zm0 272H48V112h140.12l54.63 54.63c6 6 14.14 9.37 22.63 9.37H464v224z"/></svg>Spark</a></span>&nbsp;<span class=post-category>和</span>&nbsp;<span class=post-series>系列 <a href=/series/spark-%E5%AD%A6%E4%B9%A0/><svg class="icon" viewBox="0 0 512 512"><path d="M464 32H48C21.49 32 0 53.49.0 80v352c0 26.51 21.49 48 48 48h416c26.51.0 48-21.49 48-48V80c0-26.51-21.49-48-48-48zm-6 4e2H54a6 6 0 01-6-6V86a6 6 0 016-6h404a6 6 0 016 6v340a6 6 0 01-6 6zm-42-92v24c0 6.627-5.373 12-12 12H204c-6.627.0-12-5.373-12-12v-24c0-6.627 5.373-12 12-12h2e2c6.627.0 12 5.373 12 12zm0-96v24c0 6.627-5.373 12-12 12H204c-6.627.0-12-5.373-12-12v-24c0-6.627 5.373-12 12-12h2e2c6.627.0 12 5.373 12 12zm0-96v24c0 6.627-5.373 12-12 12H204c-6.627.0-12-5.373-12-12v-24c0-6.627 5.373-12 12-12h2e2c6.627.0 12 5.373 12 12zm-252 12c0 19.882-16.118 36-36 36s-36-16.118-36-36 16.118-36 36-36 36 16.118 36 36zm0 96c0 19.882-16.118 36-36 36s-36-16.118-36-36 16.118-36 36-36 36 16.118 36 36zm0 96c0 19.882-16.118 36-36 36s-36-16.118-36-36 16.118-36 36-36 36 16.118 36 36z"/></svg>Spark 学习</a></span></div><div class=post-meta-line><svg class="icon" viewBox="0 0 448 512"><path d="M148 288h-40c-6.6.0-12-5.4-12-12v-40c0-6.6 5.4-12 12-12h40c6.6.0 12 5.4 12 12v40c0 6.6-5.4 12-12 12zm108-12v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm96 0v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm-96 96v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm-96 0v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm192 0v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm96-260v352c0 26.5-21.5 48-48 48H48c-26.5.0-48-21.5-48-48V112c0-26.5 21.5-48 48-48h48V12c0-6.6 5.4-12 12-12h40c6.6.0 12 5.4 12 12v52h128V12c0-6.6 5.4-12 12-12h40c6.6.0 12 5.4 12 12v52h48c26.5.0 48 21.5 48 48zm-48 346V160H48v298c0 3.3 2.7 6 6 6h340c3.3.0 6-2.7 6-6z"/></svg>&nbsp;<time datetime=2026-12-10>2026-12-10</time>&nbsp;<svg class="icon" viewBox="0 0 576 512"><path d="M402.3 344.9l32-32c5-5 13.7-1.5 13.7 5.7V464c0 26.5-21.5 48-48 48H48c-26.5.0-48-21.5-48-48V112c0-26.5 21.5-48 48-48h273.5c7.1.0 10.7 8.6 5.7 13.7l-32 32c-1.5 1.5-3.5 2.3-5.7 2.3H48v352h352V350.5c0-2.1.8-4.1 2.3-5.6zm156.6-201.8L296.3 405.7l-90.4 10c-26.2 2.9-48.5-19.2-45.6-45.6l10-90.4L432.9 17.1c22.9-22.9 59.9-22.9 82.7.0l43.2 43.2c22.9 22.9 22.9 60 .1 82.8zM460.1 174 402 115.9 216.2 301.8l-7.3 65.3 65.3-7.3L460.1 174zm64.8-79.7-43.2-43.2c-4.1-4.1-10.8-4.1-14.8.0L436 82l58.1 58.1 30.9-30.9c4-4.2 4-10.8-.1-14.9z"/></svg>&nbsp;<time datetime=2026-12-10>2026-12-10</time>&nbsp;<svg class="icon" viewBox="0 0 512 512"><path d="M497.9 142.1l-46.1 46.1c-4.7 4.7-12.3 4.7-17 0l-111-111c-4.7-4.7-4.7-12.3.0-17l46.1-46.1c18.7-18.7 49.1-18.7 67.9.0l60.1 60.1c18.8 18.7 18.8 49.1.0 67.9zM284.2 99.8 21.6 362.4.4 483.9c-2.9 16.4 11.4 30.6 27.8 27.8l121.5-21.3 262.6-262.6c4.7-4.7 4.7-12.3.0-17l-111-111c-4.8-4.7-12.4-4.7-17.1.0zM124.1 339.9c-5.5-5.5-5.5-14.3.0-19.8l154-154c5.5-5.5 14.3-5.5 19.8.0s5.5 14.3.0 19.8l-154 154c-5.5 5.5-14.3 5.5-19.8.0zM88 424h48v36.3l-64.5 11.3-31.1-31.1L51.7 376H88v48z"/></svg>&nbsp;约 5734 字&nbsp;
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119 8 8 119 8 256s111 248 248 248 248-111 248-248S393 8 256 8zm0 448c-110.5.0-2e2-89.5-2e2-2e2S145.5 56 256 56s2e2 89.5 2e2 2e2-89.5 2e2-2e2 2e2zm61.8-104.4-84.9-61.7c-3.1-2.3-4.9-5.9-4.9-9.7V116c0-6.6 5.4-12 12-12h32c6.6.0 12 5.4 12 12v141.7l66.8 48.6c5.4 3.9 6.5 11.4 2.6 16.8L334.6 349c-3.9 5.3-11.4 6.5-16.8 2.6z"/></svg>&nbsp;预计阅读 26 分钟&nbsp;&nbsp;<span id=busuanzi_container_page_pv>本文阅读量 <span id=busuanzi_value_page_pv></span> 次</span></div></div><div class=featured-image><img loading=eager src=/feature-images/algorithm.webp alt="钻进 RDD 内部：map 和 filter 各自做了什么、MapPartitionsRDD 如何接管分区与执行、血缘在内存里到底长什么样。附两个真实调用栈——Driver 侧只造对象，Executor 侧才动数据。" height=533 width=800></div><div class="details series-nav open"><div class="details-summary series-title"><span>系列 - Spark 学习</span>
+<span class=details-icon><svg class="icon" viewBox="0 0 256 512"><path d="M224.3 273l-136 136c-9.4 9.4-24.6 9.4-33.9.0l-22.6-22.6c-9.4-9.4-9.4-24.6.0-33.9l96.4-96.4-96.4-96.4c-9.4-9.4-9.4-24.6.0-33.9L54.3 103c9.4-9.4 24.6-9.4 33.9.0l136 136c9.5 9.4 9.5 24.6.1 34z"/></svg></span></div><div class="details-content series-content"><nav><ul><li><a href=/posts/2025/08/7274c97b/>Spark 全景：四层架构、运行时角色与应用执行流程</a></li><li><a href=/posts/2026/12/47afd189/>Spark 源码调试环境：从跑通到打断点</a></li><li><a href=/posts/2026/12/71be9370/>Spark 作业生命周期：从 spark-submit 到 Task 执行</a></li><li><a href=/posts/2026/12/c4bb4c7d/>Job 是怎么来的：一个 Action 如何变成 Job</a></li><li><a href=/posts/2026/12/be93470d/>RDD 是什么：定义、能力与分类</a></li><li><span class=active>RDD 的算子：map 是怎么变成 MapPartitionsRDD 的</span></li></ul></nav></div></div><div class="details toc tw:print:block!" id=toc-static data-kept><div class="details-summary toc-title"><span>目录</span>
+<span class=details-icon><svg class="icon" viewBox="0 0 256 512"><path d="M224.3 273l-136 136c-9.4 9.4-24.6 9.4-33.9.0l-22.6-22.6c-9.4-9.4-9.4-24.6.0-33.9l96.4-96.4-96.4-96.4c-9.4-9.4-9.4-24.6.0-33.9L54.3 103c9.4-9.4 24.6-9.4 33.9.0l136 136c9.5 9.4 9.5 24.6.1 34z"/></svg></span></div><div class="details-content toc-content" id=toc-content-static><nav id=TableOfContents><ul><li><a href=#一map-到底做了什么>一、map 到底做了什么</a><ul><li><a href=#11-三行代码四个动作>1.1 三行代码，四个动作</a></li><li><a href=#12-map-的家族同一副模板的六个变体>1.2 map 的家族：同一副模板的六个变体</a></li><li><a href=#13-map-什么时候真正执行>1.3 map 什么时候真正执行</a></li><li><a href=#14-map-的代价闭包要跟着-task-走>1.4 map 的代价：闭包要跟着 Task 走</a></li></ul></li><li><a href=#二mappartitionsrdd-接管了三件事>二、MapPartitionsRDD 接管了三件事</a></li><li><a href=#三血缘在内存里长什么样>三、血缘在内存里长什么样</a><ul><li><a href=#31-三种依赖三种分区映射>3.1 三种依赖，三种分区映射</a></li></ul></li><li><a href=#四两个调用栈>四、两个调用栈</a><ul><li><a href=#41-driver-侧只造对象>4.1 Driver 侧：只造对象</a></li><li><a href=#42-executor-侧数据在这里动>4.2 Executor 侧：数据在这里动</a></li><li><a href=#43-顺带发现sum-也会多建一个-rdd>4.3 顺带发现：<code>sum()</code> 也会多建一个 RDD</a></li></ul></li><li><a href=#参考资料>参考资料</a></li></ul></nav></div></div><div class=content id=content data-pagefind-body><p>上一篇把 RDD 的全貌摊开了：定义、五个属性、四个分类视角、五种能力，以及一个分区怎么变成一个 Task。</p><p>这一篇往下一层，看<strong>算子怎么改写 RDD</strong>。</p><p>具体问题：<strong><code>map</code> 到底做了什么？</strong></p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-1 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>def</span> <span class=n>map</span><span class=o>[</span><span class=kt>U:</span> <span class=kt>ClassTag</span><span class=o>](</span><span class=n>f</span><span class=k>:</span> <span class=kt>T</span> <span class=o>=&gt;</span> <span class=n>U</span><span class=o>)</span><span class=k>:</span> <span class=kt>RDD</span><span class=o>[</span><span class=kt>U</span><span class=o>]</span> <span class=k>=</span> <span class=n>withScope</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>cleanF</span> <span class=k>=</span> <span class=n>sc</span><span class=o>.</span><span class=n>clean</span><span class=o>(</span><span class=n>f</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=k>new</span> <span class=nc>MapPartitionsRDD</span><span class=o>[</span><span class=kt>U</span>, <span class=kt>T</span><span class=o>](</span><span class=k>this</span><span class=o>,</span> <span class=o>(</span><span class=k>_</span><span class=o>,</span> <span class=k>_</span><span class=o>,</span> <span class=n>iter</span><span class=o>)</span> <span class=k>=&gt;</span> <span class=n>iter</span><span class=o>.</span><span class=n>map</span><span class=o>(</span><span class=n>cleanF</span><span class=o>))</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>三行里没有一个字节的数据被处理过——没有读取、没有计算、没有任何 Task 被创建。但 <code>map</code> 确实「加工」了数据。</p><p>加工发生在哪里？这一篇把 <code>map</code> 拆到源码级，顺着血缘往下看：四个动作 → 它的家族 → 什么时候真正执行 →
+闭包的代价 → <code>MapPartitionsRDD</code> 接管了什么 → 血缘在内存里长什么样 → 两个能对上的真实调用栈。</p><div class=table-wrapper><table><thead><tr><th>层次</th><th>回答的问题</th><th>核心标识</th><th>本文对应章节</th></tr></thead><tbody><tr><td><strong>造对象</strong></td><td><code>map</code> / <code>filter</code> 各自干了哪几件事？</td><td><code>sc.clean</code>、<code>MapPartitionsRDD</code></td><td>1.1</td></tr><tr><td><strong>家族</strong></td><td>同一副模板还有哪些变体？</td><td><code>mapPartitions</code>、<code>mapValues</code></td><td>1.2</td></tr><tr><td><strong>时机</strong></td><td>什么时候真正执行？</td><td>每次 Action 重算</td><td>1.3</td></tr><tr><td><strong>代价</strong></td><td>闭包为什么要清洗？</td><td><code>Task not serializable</code></td><td>1.4</td></tr><tr><td><strong>接管执行</strong></td><td>谁决定分区数？谁真正跑函数？</td><td><code>getPartitions</code> / <code>compute</code></td><td>第二章</td></tr><tr><td><strong>血缘结构</strong></td><td>父子 RDD 的关系存在哪儿？</td><td><code>Dependency.getParents</code></td><td>第三章</td></tr><tr><td><strong>运行时</strong></td><td>Driver 和 Executor 各自负责什么？</td><td>两个真实调用栈</td><td>第四章</td></tr></tbody></table></div><h2 id=一map-到底做了什么 class=headerLink><a href=#%e4%b8%80map-%e5%88%b0%e5%ba%95%e5%81%9a%e4%ba%86%e4%bb%80%e4%b9%88 class=header-mark></a>一、map 到底做了什么</h2><h3 id=11-三行代码四个动作 class=headerLink><a href=#11-%e4%b8%89%e8%a1%8c%e4%bb%a3%e7%a0%81%e5%9b%9b%e4%b8%aa%e5%8a%a8%e4%bd%9c class=header-mark></a>1.1 三行代码，四个动作</h3><p><code>map</code> 和 <code>filter</code> 是 RDD 里最基础的两个算子，但它们做的事比看起来多。拆开 <code>map</code>（<code>RDD.scala:417</code>）：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-2 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>def</span> <span class=n>map</span><span class=o>[</span><span class=kt>U:</span> <span class=kt>ClassTag</span><span class=o>](</span><span class=n>f</span><span class=k>:</span> <span class=kt>T</span> <span class=o>=&gt;</span> <span class=n>U</span><span class=o>)</span><span class=k>:</span> <span class=kt>RDD</span><span class=o>[</span><span class=kt>U</span><span class=o>]</span> <span class=k>=</span> <span class=n>withScope</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>cleanF</span> <span class=k>=</span> <span class=n>sc</span><span class=o>.</span><span class=n>clean</span><span class=o>(</span><span class=n>f</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=k>new</span> <span class=nc>MapPartitionsRDD</span><span class=o>[</span><span class=kt>U</span>, <span class=kt>T</span><span class=o>](</span><span class=k>this</span><span class=o>,</span> <span class=o>(</span><span class=k>_</span><span class=o>,</span> <span class=k>_</span><span class=o>,</span> <span class=n>iter</span><span class=o>)</span> <span class=k>=&gt;</span> <span class=n>iter</span><span class=o>.</span><span class=n>map</span><span class=o>(</span><span class=n>cleanF</span><span class=o>))</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><div class=table-wrapper><table><thead><tr><th>步骤</th><th>做什么</th><th>为什么要有</th></tr></thead><tbody><tr><td><code>withScope</code></td><td>把新建的 RDD 登记进 <code>RDDOperationScope</code></td><td>UI 上能看出这批 RDD 属于哪次操作</td></tr><tr><td><code>sc.clean(f)</code></td><td>调 <code>ClosureCleaner.clean</code>（<code>SparkContext.scala:2668</code>）</td><td>清理闭包里没真正用到的外部引用，别把整个作用域拖去序列化</td></tr><tr><td><code>new MapPartitionsRDD(this, ...)</code></td><td>把自己登记成父 RDD</td><td>血缘从这一行开始生长</td></tr><tr><td><code>(_, _, iter) => iter.map(cleanF)</code></td><td>把用户函数包进一个 lambda</td><td>这个 lambda 才是最终在 Executor 上跑的东西</td></tr></tbody></table></div><p>这四步里，<code>withScope</code> 和 <code>sc.clean</code> 值得单独看一眼：</p><ul><li><code>withScope</code>（<code>RDDOperationScope.scala:99</code>）会一路回溯调用栈找出调用方的方法名，
+把新建的 RDD 挂到 scope 上——scope 决定这批 RDD 在 UI 的血缘视图里算作一次操作。
+至于 <code>at map at HelloSpark.scala:40</code> 这种名字，来自的是 RDD 构造时记下的
+<code>creationSite</code>（<code>RDD.scala:1854</code>），跟 scope 是两回事。</li><li><code>sc.clean(f)</code> 调的是 <code>ClosureCleaner.clean</code>（<code>ClosureCleaner.scala:159</code>），
+它整理闭包的外层引用，并<strong>当场试序列化一次</strong>。
+这道坎能不能过，取决于闭包捕获的值能不能序列化——细节见第 04 篇 1.3 节。</li></ul><p>至于签名里的 <code>[U: ClassTag]</code>，那是 Scala 2.12 的类型系统要求：
+没有 <code>ClassTag</code>，编译器拿不到 <code>U</code> 的运行时类型信息，<code>map</code> 之后想构造 <code>Array[U]</code>
+或者做类型匹配就编译不过。Spark 自己大量依赖这个隐式参数。</p><p><code>filter</code>（<code>RDD.scala:434</code>）的骨架和 <code>map</code> 一模一样，只多传了一个参数：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-3 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>def</span> <span class=n>filter</span><span class=o>(</span><span class=n>f</span><span class=k>:</span> <span class=kt>T</span> <span class=o>=&gt;</span> <span class=nc>Boolean</span><span class=o>)</span><span class=k>:</span> <span class=kt>RDD</span><span class=o>[</span><span class=kt>T</span><span class=o>]</span> <span class=k>=</span> <span class=n>withScope</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>cleanF</span> <span class=k>=</span> <span class=n>sc</span><span class=o>.</span><span class=n>clean</span><span class=o>(</span><span class=n>f</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=k>new</span> <span class=nc>MapPartitionsRDD</span><span class=o>[</span><span class=kt>T</span>, <span class=kt>T</span><span class=o>](</span>
+</span></span><span class=line><span class=cl>    <span class=k>this</span><span class=o>,</span>
+</span></span><span class=line><span class=cl>    <span class=o>(</span><span class=k>_</span><span class=o>,</span> <span class=k>_</span><span class=o>,</span> <span class=n>iter</span><span class=o>)</span> <span class=k>=&gt;</span> <span class=n>iter</span><span class=o>.</span><span class=n>filter</span><span class=o>(</span><span class=n>cleanF</span><span class=o>),</span>
+</span></span><span class=line><span class=cl>    <span class=n>preservesPartitioning</span> <span class=k>=</span> <span class=kc>true</span><span class=o>)</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p><code>preservesPartitioning = true</code> 不是随手写的：<code>filter</code> 不改 key，partitioner 可以沿用；
+而 <code>map</code> 可能把 key 换掉，所以 <code>MapPartitionsRDD</code> 默认把 partitioner 丢掉。</p><p><strong>注意这几行里没有任何一行碰到数据。</strong> <code>map</code> 返回的是一个「待执行的计划」，不是结果。</p><h3 id=12-map-的家族同一副模板的六个变体 class=headerLink><a href=#12-map-%e7%9a%84%e5%ae%b6%e6%97%8f%e5%90%8c%e4%b8%80%e5%89%af%e6%a8%a1%e6%9d%bf%e7%9a%84%e5%85%ad%e4%b8%aa%e5%8f%98%e4%bd%93 class=header-mark></a>1.2 map 的家族：同一副模板的六个变体</h3><p>看清 <code>map</code> 之后再看它的兄弟，会发现它们都是同一副模板：造一个 <code>MapPartitionsRDD</code>，
+区别只在<strong>作用粒度</strong>和<strong>要不要保留 partitioner</strong>。</p><div class=table-wrapper><table><thead><tr><th>算子</th><th>源码位置</th><th>作用粒度</th><th>改 key 吗</th><th>partitioner</th></tr></thead><tbody><tr><td><code>map</code></td><td><code>RDD.scala:417</code></td><td>元素</td><td>可能改</td><td>丢弃</td></tr><tr><td><code>flatMap</code></td><td><code>RDD.scala:426</code></td><td>元素，一个变多个</td><td>可能改</td><td>丢弃</td></tr><tr><td><code>filter</code></td><td><code>RDD.scala:434</code></td><td>元素</td><td>不改</td><td>保留</td></tr><tr><td><code>mapPartitions</code></td><td><code>RDD.scala:852</code></td><td>分区</td><td>可能改</td><td>默认丢弃，可显式保留</td></tr><tr><td><code>mapPartitionsWithIndex</code></td><td><code>RDD.scala:904</code></td><td>分区，带分区号</td><td>可能改</td><td>默认丢弃</td></tr><tr><td><code>mapValues</code></td><td><code>PairRDDFunctions.scala:749</code></td><td>元素，只改 value</td><td>不改</td><td>保留</td></tr></tbody></table></div><p>粒度从「元素」升到「分区」之后，能做的事就不一样了：
+<code>map</code> 只能逐个元素地映射，<code>mapPartitions</code> 可以一次拿到整个分区的迭代器，
+既能做批量计算，也能顺手做「一个分区输出一行」的聚合。
+<code>mapPartitionsWithIndex</code> 多给一个分区序号，就是 <code>d3.DebugTarget</code> 打印 <code>idx</code> 的那个 <code>idx</code>。</p><p>「改不改 key」直接决定 partitioner 的去留。实测（<code>spark-shell</code>，<code>local[2]</code>，
+先 <code>reduceByKey</code> 造一个带 <code>HashPartitioner</code> 的 RDD）：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">text</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-4 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl>grouped-partitioner  = Some(org.apache.spark.HashPartitioner@3)
+</span></span><span class=line><span class=cl>mapValues-partitioner= Some(org.apache.spark.HashPartitioner@3)
+</span></span><span class=line><span class=cl>map-partitioner      = None
+</span></span><span class=line><span class=cl>filter-partitioner   = Some(org.apache.spark.HashPartitioner@3)</span></span></code></pre></div><p><code>mapValues</code> 保留、<code>map</code> 丢弃——因为它改的是 value，key 原样留着。</p><h3 id=13-map-什么时候真正执行 class=headerLink><a href=#13-map-%e4%bb%80%e4%b9%88%e6%97%b6%e5%80%99%e7%9c%9f%e6%ad%a3%e6%89%a7%e8%a1%8c class=header-mark></a>1.3 map 什么时候真正执行</h3><p>Transformation 阶段只造对象，这是前面反复提到的结论。实测把它量化一下：
+6 个元素、3 个分区，连续做两次 <code>sum()</code>，在 <code>map</code> 的函数体里打一行日志：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">text</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-5 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl>[probe] map-call x=1 thread=Executor task launch worker for task 0.0 in stage 0.0 (TID 0)
+</span></span><span class=line><span class=cl>...（每个元素一行）
+</span></span><span class=line><span class=cl>[probe] sum1=42.0
+</span></span><span class=line><span class=cl>[probe] sum2=42.0</span></span></code></pre></div><p>统计下来 <code>map</code> 的函数体一共被调用了 <strong>12 次</strong>——6 个元素 × 2 次 Action。
+也就是说，<strong>纯窄依赖的链，没有缓存的时候每次 Action 都会重算一遍</strong>。
+链上要是插了 shuffle 就另说——shuffle 的 map 输出留在 <code>MapOutputTracker</code> 里，
+下一个 Action 直接拉现成的块，map 端不重算（第 04 篇 3.7 节有实测）。
+这正是 RDD「不可变 + 惰性 + 血缘可重算」的直接后果：
+算子只记录依赖，不记录结果。</p><p>同一批探针还确认了分区数从 3 变 3——<code>map</code> 不改分区数，1:1 继承。
+（血缘字符串长什么样，上一篇用 <code>d1.HelloSpark</code> 演示过。）</p><h3 id=14-map-的代价闭包要跟着-task-走 class=headerLink><a href=#14-map-%e7%9a%84%e4%bb%a3%e4%bb%b7%e9%97%ad%e5%8c%85%e8%a6%81%e8%b7%9f%e7%9d%80-task-%e8%b5%b0 class=header-mark></a>1.4 map 的代价：闭包要跟着 Task 走</h3><p>用户函数最终要在 Executor 上执行，所以它必须能被序列化过去。
+在闭包里抓一个不可序列化的对象，就能看到这条约束长什么样：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-6 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>class</span> <span class=nc>NotSerializable</span> <span class=o>{</span> <span class=k>val</span> <span class=n>data</span> <span class=k>=</span> <span class=nc>Array</span><span class=o>.</span><span class=n>fill</span><span class=o>(</span><span class=mi>1024</span><span class=o>)(</span><span class=mi>0</span><span class=o>)</span> <span class=o>}</span>
+</span></span><span class=line><span class=cl><span class=k>val</span> <span class=n>captured</span> <span class=k>=</span> <span class=k>new</span> <span class=nc>NotSerializable</span>
+</span></span><span class=line><span class=cl><span class=k>val</span> <span class=n>mapped</span> <span class=k>=</span> <span class=n>sc</span><span class=o>.</span><span class=n>parallelize</span><span class=o>(</span><span class=mi>1</span> <span class=n>to</span> <span class=mi>3</span><span class=o>,</span> <span class=mi>1</span><span class=o>).</span><span class=n>map</span><span class=o>(</span><span class=n>x</span> <span class=k>=&gt;</span> <span class=o>{</span> <span class=n>captured</span><span class=o>.</span><span class=n>data</span><span class=o>.</span><span class=n>length</span><span class=o>;</span> <span class=n>x</span> <span class=o>+</span> <span class=mi>1</span> <span class=o>})</span></span></span></code></pre></div><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">text</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-7 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl>org.apache.spark.SparkException: Task not serializable</span></span></code></pre></div><p>关键在于<strong>抛异常的时机</strong>：<code>map</code> 那一行就炸了，Action 还没执行。
+抛出点是 <code>ClosureCleaner.ensureSerializable</code>（<code>ClosureCleaner.scala:438</code>）——
+<code>sc.clean(f)</code> 默认 <code>checkSerializable = true</code>（默认值得在 <code>SparkContext.scala:2668</code>，
+判断发生在 <code>:415</code>），
+清理完之后顺手试序列化一次，失败就包成 <code>SparkException("Task not serializable")</code>。</p><p>真正把 <code>(RDD, func)</code> 序列化进 <code>taskBinary</code> 是后面的事（<code>DAGScheduler.scala:1596</code>），
+那里失败会 <code>abortStage(..., "Task not serializable: ...")</code>。两个地方都会拦，但先撞上的是前者。</p><p>于是有三个实践要点：</p><ul><li><strong><code>clean</code> 只能救「没用的引用」。</strong> 它的机制是沿着闭包层级往上走，
+把没被真正用到的外部引用置空（<code>ClosureCleaner.scala:170</code> 的注释就是这么写的）。
+但你<strong>有意</strong>引用的大对象照样会被序列化过去，一个字都省不掉。</li><li><strong>不可序列化的闭包在 Driver 侧当场就炸。</strong> 不用等 Task 发出去才发现，
+报错点就在你写 <code>map</code> 的那一行。</li><li><strong>大数据别放进闭包。</strong> 要在算子里用一份大表，用 <code>broadcast</code> 把它变成广播变量，
+而不是让每个 Task 都拖一份过去。</li></ul><h2 id=二mappartitionsrdd-接管了三件事 class=headerLink><a href=#%e4%ba%8cmappartitionsrdd-%e6%8e%a5%e7%ae%a1%e4%ba%86%e4%b8%89%e4%bb%b6%e4%ba%8b class=header-mark></a>二、MapPartitionsRDD 接管了三件事</h2><p><code>MapPartitionsRDD</code>（<code>MapPartitionsRDD.scala:39</code>）只有几十行，但它是 RDD 体系里最典型的窄依赖实现：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-8 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>override</span> <span class=k>val</span> <span class=n>partitioner</span> <span class=k>=</span>
+</span></span><span class=line><span class=cl>  <span class=k>if</span> <span class=o>(</span><span class=n>preservesPartitioning</span><span class=o>)</span> <span class=n>firstParent</span><span class=o>[</span><span class=kt>T</span><span class=o>].</span><span class=n>partitioner</span> <span class=k>else</span> <span class=nc>None</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=k>override</span> <span class=k>def</span> <span class=n>getPartitions</span><span class=k>:</span> <span class=kt>Array</span><span class=o>[</span><span class=kt>Partition</span><span class=o>]</span> <span class=k>=</span> <span class=n>firstParent</span><span class=o>[</span><span class=kt>T</span><span class=o>].</span><span class=n>partitions</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=k>override</span> <span class=k>def</span> <span class=n>compute</span><span class=o>(</span><span class=n>split</span><span class=k>:</span> <span class=kt>Partition</span><span class=o>,</span> <span class=n>context</span><span class=k>:</span> <span class=kt>TaskContext</span><span class=o>)</span><span class=k>:</span> <span class=kt>Iterator</span><span class=o>[</span><span class=kt>U</span><span class=o>]</span> <span class=k>=</span>
+</span></span><span class=line><span class=cl>  <span class=n>f</span><span class=o>(</span><span class=n>context</span><span class=o>,</span> <span class=n>split</span><span class=o>.</span><span class=n>index</span><span class=o>,</span> <span class=n>firstParent</span><span class=o>[</span><span class=kt>T</span><span class=o>].</span><span class=n>iterator</span><span class=o>(</span><span class=n>split</span><span class=o>,</span> <span class=n>context</span><span class=o>))</span></span></span></code></pre></div><ul><li><code>getPartitions</code> 直接返回父 RDD 的分区——<strong>分区数 1:1 继承</strong>，窄依赖就是这么来的；</li><li><code>compute</code> 才是执行点：&ldquo;拿父分区的迭代器 → 交给 <code>f</code> → 返回新迭代器&rdquo;；</li><li><code>partitioner</code> 取决于 <code>preservesPartitioning</code>，也就是第一章里 <code>filter</code> 多传的那个参数。</li></ul><p>而 <code>extends RDD[U](prev)</code> 用的是 RDD 的辅助构造器（<code>RDD.scala:101</code>）：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-9 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>def</span> <span class=k>this</span><span class=o>(</span><span class=nd>@transient</span> <span class=n>oneParent</span><span class=k>:</span> <span class=kt>RDD</span><span class=o>[</span><span class=k>_</span><span class=o>])</span> <span class=k>=</span>
+</span></span><span class=line><span class=cl>  <span class=k>this</span><span class=o>(</span><span class=n>oneParent</span><span class=o>.</span><span class=n>context</span><span class=o>,</span> <span class=nc>List</span><span class=o>(</span><span class=k>new</span> <span class=nc>OneToOneDependency</span><span class=o>(</span><span class=n>oneParent</span><span class=o>)))</span></span></span></code></pre></div><p><strong>血缘从这里开始。</strong> 每建一个 <code>MapPartitionsRDD</code>，就多一个 <code>OneToOneDependency</code>。</p><h2 id=三血缘在内存里长什么样 class=headerLink><a href=#%e4%b8%89%e8%a1%80%e7%bc%98%e5%9c%a8%e5%86%85%e5%ad%98%e9%87%8c%e9%95%bf%e4%bb%80%e4%b9%88%e6%a0%b7 class=header-mark></a>三、血缘在内存里长什么样</h2><p>很多资料把 RDD 的血缘画成一张箭头图，但源码里它是三层结构：</p><div class=table-wrapper><table><thead><tr><th>层</th><th>字段 / 方法</th><th>作用</th></tr></thead><tbody><tr><td>边</td><td><code>RDD.getDependencies</code>（<code>RDD.scala:129</code>）</td><td>这个 RDD 依赖哪些父 RDD</td></tr><tr><td>边的映射规则</td><td><code>Dependency.getParents(partitionId)</code></td><td>父分区编号怎么映射到子分区</td></tr><tr><td>点</td><td><code>RDD.partitions</code>（<code>RDD.scala:289</code>）</td><td>本 RDD 有哪些分区</td></tr></tbody></table></div><p><code>Dependency</code> 的继承关系在 <code>Dependency.scala</code> 里摊开：</p><pre class=mermaid>classDiagram
+    class Dependency {
+        +rdd() RDD~T~
+    }
+    class NarrowDependency {
+        +getParents(partitionId) Seq~Int~
+    }
+    class OneToOneDependency {
+        +getParents(id) List
+    }
+    class RangeDependency {
+        +inStart
+        +outStart
+        +length
+    }
+    class ShuffleDependency {
+        +partitioner
+        +serializer
+        +keyOrdering
+        +aggregator
+        +mapSideCombine
+    }
+    NarrowDependency --> Dependency : 继承
+    ShuffleDependency --> Dependency : 继承
+    OneToOneDependency --> NarrowDependency : 继承
+    RangeDependency --> NarrowDependency : 继承
+
+    note for Dependency "抽象基类：只声明 rdd()"
+    note for NarrowDependency "抽象基类：声明 getParents()"
+</pre><p><code>Dependency</code> 是「边」，<code>NarrowDependency</code> 在边上补了一条规则：<strong>子分区从哪些父分区来</strong>。
+<code>ShuffleDependency</code> 不走这套规则——父分区由 Shuffle 决定。</p><p><code>OneToOneDependency.getParents</code> 只有一行：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-10 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>override</span> <span class=k>def</span> <span class=n>getParents</span><span class=o>(</span><span class=n>partitionId</span><span class=k>:</span> <span class=kt>Int</span><span class=o>)</span><span class=k>:</span> <span class=kt>List</span><span class=o>[</span><span class=kt>Int</span><span class=o>]</span> <span class=k>=</span> <span class=nc>List</span><span class=o>(</span><span class=n>partitionId</span><span class=o>)</span></span></span></code></pre></div><p><strong>父分区编号原样传给子分区</strong>——这就是"窄依赖"在代码里的全部含义。
+<code>map</code>、<code>filter</code>、<code>mapPartitions</code> 造出来的都是 <code>OneToOneDependency</code>，
+所以它们永远不会把 Stage 切开。真正会切 Stage 的是 <code>ShuffleDependency</code>。</p><h3 id=31-三种依赖三种分区映射 class=headerLink><a href=#31-%e4%b8%89%e7%a7%8d%e4%be%9d%e8%b5%96%e4%b8%89%e7%a7%8d%e5%88%86%e5%8c%ba%e6%98%a0%e5%b0%84 class=header-mark></a>3.1 三种依赖，三种分区映射</h3><p><code>getParents</code> 的返回值决定了子分区去哪里取数据。三种依赖的映射规则完全不同：</p><div class=table-wrapper><table><thead><tr><th>依赖</th><th>源码位置</th><th>映射规则</th><th>典型算子</th><th>切 Stage</th></tr></thead><tbody><tr><td><code>OneToOneDependency</code></td><td><code>Dependency.scala:219</code></td><td><code>List(id)</code></td><td><code>map</code> / <code>filter</code></td><td>否</td></tr><tr><td><code>RangeDependency</code></td><td><code>Dependency.scala:233</code></td><td><code>List(id - outStart + inStart)</code></td><td><code>union</code></td><td>否</td></tr><tr><td><code>ShuffleDependency</code></td><td><code>Dependency.scala:78</code></td><td>不走 <code>getParents</code>，按 key 散列</td><td><code>reduceByKey</code> / <code>groupByKey</code></td><td>是</td></tr></tbody></table></div><p><strong>1:1 —— <code>OneToOneDependency</code></strong></p><pre class=mermaid>graph LR
+  p0["父分区 0"] -->|"List(0)"| c0["子分区 0"]
+  p1["父分区 1"] -->|"List(1)"| c1["子分区 1"]
+  p2["父分区 2"] -->|"List(2)"| c2["子分区 2"]
+</pre><p>每个子分区只认一个同编号的父分区。<code>map</code>、<code>filter</code> 造出来的都是这种边——
+分区数 1:1 继承、可以流水线执行、不会切 Stage，都源于这一行 <code>List(partitionId)</code>。</p><p><strong>区间平移 —— <code>RangeDependency</code></strong></p><p><code>union</code> 两个 RDD 时，结果的分区是父分区顺次拼接，但依赖要记清楚「结果里这一段来自哪个父 RDD」：</p><pre class=mermaid>graph LR
+  subgraph RA["父 RDD A（2 个分区）"]
+    a0["A 的分区 0"]
+    a1["A 的分区 1"]
+  end
+  subgraph RB["父 RDD B（2 个分区）"]
+    b0["B 的分区 0"]
+    b1["B 的分区 1"]
+  end
+  subgraph U["union 结果（4 个分区）"]
+    u0["子分区 0"]
+    u1["子分区 1"]
+    u2["子分区 2"]
+    u3["子分区 3"]
+  end
+  a0 --> u0
+  a1 --> u1
+  b0 --> u2
+  b1 --> u3
+</pre><p><code>UnionRDD.scala:100</code> 就是这么建的：<code>new RangeDependency(rdd, 0, pos, rdd.partitions.length)</code>，
+<code>pos</code> 就是这个父 RDD 在结果里的起始偏移。查父分区时用 <code>id - outStart + inStart</code> 平移回去——
+依然是窄依赖，不切 Stage。</p><p><strong>散列 —— <code>ShuffleDependency</code></strong></p><p>shuffle 之后，父子分区之间的连线是<strong>全连接</strong>的——每个 reduce 分区都要从所有 map 分区取数据：</p><pre class=mermaid>graph LR
+  p0["父分区 0"] --> c0["子分区 0"]
+  p0 --> c1["子分区 1"]
+  p0 --> c2["子分区 2"]
+  p1["父分区 1"] --> c0
+  p1 --> c1
+  p1 --> c2
+  p2["父分区 2"] --> c0
+  p2 --> c1
+  p2 --> c2
+</pre><p>每个 reduce 任务都得等所有 map 任务写完，才能开始读——这就是 shuffle 天然是 barrier 的原因。</p><p>至于每条线上跑的是哪些数据，由 key 决定。默认的 <code>HashPartitioner</code> 用
+<code>Utils.nonNegativeMod(key.hashCode, numPartitions)</code> 定分区
+（<code>Partitioner.scala:117-119</code>）——不是裸的 <code>%</code>，负数哈希会被拉回正数区间；
+<code>null</code> key 单独归到 0 号分区。落到哪个分区在建依赖时就定死了：</p><pre class=mermaid>graph LR
+  k1["父分区 0 的 k1"] -->|"hash % 3 = 0"| c0["子分区 0"]
+  k2["父分区 1 的 k2"] -->|"hash % 3 = 1"| c1["子分区 1"]
+  k3["父分区 2 的 k3"] -->|"hash % 3 = 2"| c2["子分区 2"]
+</pre><p><strong>连线是全的，每条线上跑的是 key 的 hash 结果。</strong>
+一个父分区的不同 key 会散到不同子分区，所以 <code>ShuffleDependency</code> 不继承 <code>NarrowDependency</code>——
+它没有 <code>getParents</code>，<strong>这也是 DAGScheduler 唯一会切 Stage 的地方</strong>。</p><h2 id=四两个调用栈 class=headerLink><a href=#%e5%9b%9b%e4%b8%a4%e4%b8%aa%e8%b0%83%e7%94%a8%e6%a0%88 class=header-mark></a>四、两个调用栈</h2><p>光看源码容易产生一种错觉：既然 <code>map</code> 里写着 <code>iter.map(cleanF)</code>，那它就是在处理数据。
+真实调用栈能一眼看出分工——下面两个栈是用 JDWP 断点抓的，
+抓法（不装 IDEA，用 <code>jdb</code>）见第 02 篇的 4.6 节。</p><p>先看被调试的程序（<code>spark-demos</code> 仓库里的 <code>demos.d3.DebugTarget</code>；
+为省篇幅，下面省略了打印线程名的那几行）：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-11 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>val</span> <span class=n>conf</span> <span class=k>=</span> <span class=k>new</span> <span class=nc>SparkConf</span><span class=o>().</span><span class=n>setAppName</span><span class=o>(</span><span class=s>&#34;d3-debug-target&#34;</span><span class=o>).</span><span class=n>setMaster</span><span class=o>(</span><span class=s>&#34;local[2]&#34;</span><span class=o>)</span>
+</span></span><span class=line><span class=cl><span class=k>val</span> <span class=n>sc</span> <span class=k>=</span> <span class=k>new</span> <span class=nc>SparkContext</span><span class=o>(</span><span class=n>conf</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=k>val</span> <span class=n>rdd</span> <span class=k>=</span> <span class=n>sc</span><span class=o>.</span><span class=n>parallelize</span><span class=o>(</span><span class=mi>1</span> <span class=n>to</span> <span class=mi>20</span><span class=o>,</span> <span class=mi>4</span><span class=o>)</span>
+</span></span><span class=line><span class=cl><span class=k>val</span> <span class=n>mapped</span> <span class=k>=</span> <span class=n>rdd</span><span class=o>.</span><span class=n>mapPartitionsWithIndex</span> <span class=o>{</span> <span class=o>(</span><span class=n>idx</span><span class=o>,</span> <span class=n>iter</span><span class=o>)</span> <span class=k>=&gt;</span>
+</span></span><span class=line><span class=cl>  <span class=n>iter</span><span class=o>.</span><span class=n>map</span><span class=o>(</span><span class=n>x</span> <span class=k>=&gt;</span> <span class=n>x</span> <span class=o>*</span> <span class=mi>2</span><span class=o>)</span>
+</span></span><span class=line><span class=cl><span class=o>}</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=c1>// 这一行同时干了三件事：造 RDD #2、造 RDD #3、触发 Action
+</span></span></span><span class=line><span class=cl><span class=k>val</span> <span class=n>sum</span> <span class=k>=</span> <span class=n>mapped</span><span class=o>.</span><span class=n>filter</span><span class=o>(</span><span class=k>_</span> <span class=o>&gt;</span> <span class=mi>20</span><span class=o>).</span><span class=n>sum</span><span class=o>()</span></span></span></code></pre></div><p>跑起来是 4 个分区、2 个 core，Task 线程名会打出来：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">text</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-12 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl>[d3] partition=0 thread=Executor task launch worker for task 0.0 in stage 0.0 (TID 0)
+</span></span><span class=line><span class=cl>[d3] partition=1 thread=Executor task launch worker for task 1.0 in stage 0.0 (TID 1)
+</span></span><span class=line><span class=cl>[d3] partition=2 thread=Executor task launch worker for task 2.0 in stage 0.0 (TID 2)
+</span></span><span class=line><span class=cl>[d3] partition=3 thread=Executor task launch worker for task 3.0 in stage 0.0 (TID 3)
+</span></span><span class=line><span class=cl>[d3] sum = 310.0</span></span></code></pre></div><p>在这个程序上分别给 <code>RDD.map</code> 和 <code>MapPartitionsRDD.compute</code> 下断点，就得到下面两个栈。</p><h3 id=41-driver-侧只造对象 class=headerLink><a href=#41-driver-%e4%be%a7%e5%8f%aa%e9%80%a0%e5%af%b9%e8%b1%a1 class=header-mark></a>4.1 Driver 侧：只造对象</h3><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">text</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-13 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl>[1] org.apache.spark.rdd.RDD.map (RDD.scala:417)
+</span></span><span class=line><span class=cl>[2] org.apache.spark.rdd.RDD$.numericRDDToDoubleRDDFunctions (RDD.scala:2168)
+</span></span><span class=line><span class=cl>[3] demos.d3.DebugTarget$.main (DebugTarget.scala:45)
+</span></span><span class=line><span class=cl>[4] demos.d3.DebugTarget.main</span></span></code></pre></div><p>线程是 <code>main</code>，跑在 Driver 进程里。栈顶 <code>RDD.map</code> 里没有任何数据处理，
+只有对象创建。</p><h3 id=42-executor-侧数据在这里动 class=headerLink><a href=#42-executor-%e4%be%a7%e6%95%b0%e6%8d%ae%e5%9c%a8%e8%bf%99%e9%87%8c%e5%8a%a8 class=header-mark></a>4.2 Executor 侧：数据在这里动</h3><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">text</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-14 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl>[1]  org.apache.spark.rdd.MapPartitionsRDD.compute (MapPartitionsRDD.scala:52)
+</span></span><span class=line><span class=cl>[2]  org.apache.spark.rdd.RDD.computeOrReadCheckpoint (RDD.scala:367)
+</span></span><span class=line><span class=cl>[3]  org.apache.spark.rdd.RDD.iterator (RDD.scala:331)
+</span></span><span class=line><span class=cl>[4]  org.apache.spark.scheduler.ResultTask.runTask (ResultTask.scala:93)
+</span></span><span class=line><span class=cl>[5]  org.apache.spark.TaskContext.runTaskWithListeners (TaskContext.scala:166)
+</span></span><span class=line><span class=cl>[6]  org.apache.spark.scheduler.Task.run (Task.scala:141)
+</span></span><span class=line><span class=cl>[7]  org.apache.spark.executor.Executor$TaskRunner.$anonfun$run$4 (Executor.scala:621)
+</span></span><span class=line><span class=cl>[8]  org.apache.spark.util.SparkErrorUtils.tryWithSafeFinally (SparkErrorUtils.scala:64)
+</span></span><span class=line><span class=cl>[12] org.apache.spark.executor.Executor$TaskRunner.run (Executor.scala:624)
+</span></span><span class=line><span class=cl>[13] java.util.concurrent.ThreadPoolExecutor.runWorker (ThreadPoolExecutor.java:1136)
+</span></span><span class=line><span class=cl>[15] java.lang.Thread.run (Thread.java:840)</span></span></code></pre></div><p>（编号保留抓栈时的原样，没有重新编号，所以中间有跳号。）</p><p>线程名是 <code>Executor task launch worker for task 1.0 in stage 0.0</code>。
+从下往上读：线程池 → <code>TaskRunner</code> → <code>Task.run</code> → <code>ResultTask.runTask</code> →
+<code>RDD.iterator</code> → <code>computeOrReadCheckpoint</code> → <code>MapPartitionsRDD.compute</code>。</p><p><strong><code>RDD.iterator</code>（<code>RDD.scala:327</code>）先看缓存</strong>：命中缓存走 <code>getOrCompute</code>，
+没命中才走 <code>computeOrReadCheckpoint</code> → <code>compute</code>。用户函数在这里、也只有在这里被执行。</p><h3 id=43-顺带发现sum-也会多建一个-rdd class=headerLink><a href=#43-%e9%a1%ba%e5%b8%a6%e5%8f%91%e7%8e%b0sum-%e4%b9%9f%e4%bc%9a%e5%a4%9a%e5%bb%ba%e4%b8%80%e4%b8%aa-rdd class=header-mark></a>4.3 顺带发现：<code>sum()</code> 也会多建一个 RDD</h3><p>Driver 侧栈的第 2 帧很值得一看。<code>RDD[Int].sum()</code> 返回 Double，走的是隐式转换，
+而隐式转换内部又调了一次 <code>map</code>（定义在 <code>RDD.scala:2166</code>，<code>map</code> 的调用在 <code>:2168</code>——
+栈里记的是调用行）：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-15 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>implicit</span> <span class=k>def</span> <span class=n>numericRDDToDoubleRDDFunctions</span><span class=o>[</span><span class=kt>T</span><span class=o>](</span><span class=n>rdd</span><span class=k>:</span> <span class=kt>RDD</span><span class=o>[</span><span class=kt>T</span><span class=o>])(</span><span class=k>implicit</span> <span class=n>num</span><span class=k>:</span> <span class=kt>Numeric</span><span class=o>[</span><span class=kt>T</span><span class=o>])</span>
+</span></span><span class=line><span class=cl>  <span class=k>:</span> <span class=kt>DoubleRDDFunctions</span> <span class=o>=</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>new</span> <span class=nc>DoubleRDDFunctions</span><span class=o>(</span><span class=n>rdd</span><span class=o>.</span><span class=n>map</span><span class=o>(</span><span class=n>x</span> <span class=k>=&gt;</span> <span class=n>num</span><span class=o>.</span><span class=n>toDouble</span><span class=o>(</span><span class=n>x</span><span class=o>)))</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p><code>sum()</code> 本体也在 <code>DoubleRDDFunctions.scala:35</code>，它并没有自己的聚合逻辑，只是转手给 <code>fold</code>：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-16 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>class</span> <span class=nc>DoubleRDDFunctions</span><span class=o>(</span><span class=n>self</span><span class=k>:</span> <span class=kt>RDD</span><span class=o>[</span><span class=kt>Double</span><span class=o>])</span> <span class=k>extends</span> <span class=nc>Logging</span> <span class=k>with</span> <span class=nc>Serializable</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>def</span> <span class=n>sum</span><span class=o>()</span><span class=k>:</span> <span class=kt>Double</span> <span class=o>=</span> <span class=n>self</span><span class=o>.</span><span class=n>withScope</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=n>self</span><span class=o>.</span><span class=n>fold</span><span class=o>(</span><span class=mf>0.0</span><span class=o>)(</span><span class=k>_</span> <span class=o>+</span> <span class=k>_</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p><code>fold</code>（<code>RDD.scala:1196</code>）才是真正干活的地方——<code>sc.runJob</code> 在这里被调用：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-17 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>def</span> <span class=n>fold</span><span class=o>(</span><span class=n>zeroValue</span><span class=k>:</span> <span class=kt>T</span><span class=o>)(</span><span class=n>op</span><span class=k>:</span> <span class=o>(</span><span class=kt>T</span><span class=o>,</span> <span class=kt>T</span><span class=o>)</span> <span class=k>=&gt;</span> <span class=n>T</span><span class=o>)</span><span class=k>:</span> <span class=kt>T</span> <span class=o>=</span> <span class=n>withScope</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>cleanOp</span> <span class=k>=</span> <span class=n>sc</span><span class=o>.</span><span class=n>clean</span><span class=o>(</span><span class=n>op</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>foldPartition</span> <span class=k>=</span> <span class=o>(</span><span class=n>iter</span><span class=k>:</span> <span class=kt>Iterator</span><span class=o>[</span><span class=kt>T</span><span class=o>])</span> <span class=k>=&gt;</span> <span class=n>iter</span><span class=o>.</span><span class=n>fold</span><span class=o>(</span><span class=n>zeroValue</span><span class=o>)(</span><span class=n>cleanOp</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=n>sc</span><span class=o>.</span><span class=n>runJob</span><span class=o>(</span><span class=k>this</span><span class=o>,</span> <span class=n>foldPartition</span><span class=o>,</span> <span class=n>mergeResult</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=n>jobResult</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>把三段拼起来，<code>mapped.filter(_ > 20).sum()</code> 的完整链路是这样：</p><pre class=mermaid>graph TD
+    A["RDD #1<br>mapPartitionsWithIndex<br>MapPartitionsRDD[Int]"]
+    B["RDD #2<br>filter(_ > 20)<br>MapPartitionsRDD[Int]"]
+    C["RDD #3<br>map(_.toDouble)<br>MapPartitionsRDD[Double]"]
+    D["DoubleRDDFunctions.sum()<br>fold(0.0)(_ + _)"]
+    E["RDD.fold -> sc.runJob<br>Action 真正发生"]
+
+    A -->|"OneToOneDependency"| B
+    B -->|"隐式转换<br>numericRDDToDoubleRDDFunctions<br>RDD.scala:2166"| C
+    C --> D
+    D --> E
+</pre><p><strong>所以是 3 个 RDD，不是 2 个。</strong> 第 3 个是隐式转换里的 <code>map(_.toDouble)</code>，
+它由隐式转换生成，调用方根本看不见。</p><p>这三个节点全是 <code>OneToOneDependency</code>（窄依赖），所以仍然在同一个 Stage 里——
+这和第 04 篇的 Stage 观测结果（<code>map / filter / sum</code> 只有一个 Stage）对得上。</p><blockquote><p><strong>一句话总结</strong>：Transformation 阶段只造对象，计算发生在 <code>compute</code>，
+而 <code>compute</code> 只在 Executor 的 Task 线程上被调用。</p></blockquote><p>如果只能带走四句话：</p><ol><li><strong><code>map</code> / <code>filter</code> 只做四件事：挂 scope、清闭包、造 RDD、把用户函数包进 lambda。</strong> 数据一次都没动。</li><li><strong>分区数 1:1 继承来自 <code>getPartitions</code> 直接返回父分区。</strong> 这就是窄依赖的来源。</li><li><strong>血缘 = RDD 节点 + <code>Dependency</code> 边。</strong> 边上的 <code>getParents</code> 决定父子分区怎么映射。</li><li><strong>想知道代码到底在哪跑，看线程名。</strong> Driver 是 <code>main</code>，Executor 是 <code>Executor task launch worker ...</code>。</li></ol><h2 id=参考资料 class=headerLink><a href=#%e5%8f%82%e8%80%83%e8%b5%84%e6%96%99 class=header-mark></a>参考资料</h2><ul><li><a href=https://github.com/apache/spark/tree/v3.5.10 target=_blank rel="noopener noreferrer">Apache Spark 3.5.10 源码</a>——<code>rdd/RDD.scala</code>、<code>rdd/MapPartitionsRDD.scala</code>、<code>Dependency.scala</code></li><li><a href=/posts/2026/12/be93470d/ rel>RDD 是什么：定义、能力与分类</a>——本文的前置：RDD 的定义、分类与能力</li><li><a href=/posts/2026/12/c4bb4c7d/ rel>Job 是怎么来的：一个 Action 如何变成 Job</a>——Stage 是怎么按依赖切出来的</li><li><a href=/posts/2026/12/71be9370/ rel>Spark 作业生命周期：从 spark-submit 到 Task 执行</a>——本文的调用栈与它衔接</li><li><a href=/posts/2026/12/47afd189/ rel>Spark 源码调试环境：从跑通到打断点</a>——调试手法，含 4.6 节的 <code>jdb</code> 抓栈</li><li><a href=https://github.com/chutian0610/spark-demos target=_blank rel="noopener noreferrer">spark-demos 实验场</a>——<code>d3.DebugTarget</code>（两个调用栈）、<code>d7.ClosureCleaner</code>（闭包清洗）</li></ul></div><h2>相关内容</h2><div class=related-container><div class=related-item-container><div class=related-image><a href=/posts/2026/12/c4bb4c7d/><img src=/feature-images/distribute.webp alt="钻进 RDD 内部：map 和 filter 各自做了什么、MapPartitionsRDD 如何接管分区与执行、血缘在内存里到底长什么样。附两个真实调用栈——Driver 侧只造对象，Executor 侧才动数据。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/c4bb4c7d/>Job 是怎么来的：一个 Action 如何变成 Job</a></h2></div><div class=related-item-container><div class=related-image><a href=/posts/2026/12/be93470d/><img src=/feature-images/struct.webp alt="钻进 RDD 内部：map 和 filter 各自做了什么、MapPartitionsRDD 如何接管分区与执行、血缘在内存里到底长什么样。附两个真实调用栈——Driver 侧只造对象，Executor 侧才动数据。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/be93470d/>RDD 是什么：定义、能力与分类</a></h2></div><div class=related-item-container><div class=related-image><a href=/posts/2026/12/867a8e37/><img src=/feature-images/architecture.webp alt="钻进 RDD 内部：map 和 filter 各自做了什么、MapPartitionsRDD 如何接管分区与执行、血缘在内存里到底长什么样。附两个真实调用栈——Driver 侧只造对象，Executor 侧才动数据。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/867a8e37/>Kyuubi 源码分析 06：资源治理与可观测</a></h2></div><div class=related-item-container><div class=related-image><a href=/posts/2026/12/e0c9e820/><img src=/feature-images/architecture.webp alt="钻进 RDD 内部：map 和 filter 各自做了什么、MapPartitionsRDD 如何接管分区与执行、血缘在内存里到底长什么样。附两个真实调用栈——Driver 侧只造对象，Executor 侧才动数据。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/e0c9e820/>Kyuubi 源码分析 05：批处理作业的提交与状态</a></h2></div><div class=related-item-container><div class=related-image><a href=/posts/2026/12/9c833610/><img src=/feature-images/architecture.webp alt="钻进 RDD 内部：map 和 filter 各自做了什么、MapPartitionsRDD 如何接管分区与执行、血缘在内存里到底长什么样。附两个真实调用栈——Driver 侧只造对象，Executor 侧才动数据。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/9c833610/>Kyuubi 源码分析 04：服务发现与多实例高可用</a></h2></div></div><div class="sponsor tw:print:hidden"><div class=sponsor-avatar></div><p class=sponsor-bio><em>如果你觉得这篇文章对你有所帮助，请我一杯咖啡吧~</em></p><div class=sponsor-custom><div style=display:flex;justify-content:center;gap:30px><div style=text-align:center><img src=/images/weixinpay.webp alt=微信支付 style=width:200px;height:auto;border-radius:8px><span style=display:block;margin-top:10px;font-size:14px;color:#666>微信支付</span></div><div style=text-align:center><img src=/images/alpay.webp alt=支付宝 style=width:200px;height:auto;border-radius:8px><span style=display:block;margin-top:10px;font-size:14px;color:#666>支付宝</span></div></div></div></div><div class=post-footer id=post-footer><div class=post-info><div class=post-info-line><div class=post-info-mod><span>更新于 2026-12-10</span></div><div class=post-info-license></div></div><div class="post-info-line tw:print:hidden!"><div class=post-info-md></div><div class=post-info-share><button title="分享到 Instapaper" data-sharer=instapaper data-url=http://www.victorchu.info/posts/2026/12/d3f8a1c7/ data-title="RDD 的算子：map 是怎么变成 MapPartitionsRDD 的" data-description="钻进 RDD 内部：map 和 filter 各自做了什么、MapPartitionsRDD 如何接管分区与执行、血缘在内存里到底长什么样。附两个真实调用栈——Driver 侧只造对象，Executor 侧才动数据。"><svg class="icon" role="img" viewBox="0 0 24 24"><title>Instapaper</title><path d="M14.766 20.259c0 1.819.271 2.089 2.934 2.292V24H6.301v-1.449c2.666-.203 2.934-.473 2.934-2.292V3.708c0-1.784-.27-2.089-2.934-2.292V0h11.398v1.416c-2.662.203-2.934.506-2.934 2.292v16.551z"/></svg></button><button title="分享到 Pocket" data-sharer=pocket data-url=http://www.victorchu.info/posts/2026/12/d3f8a1c7/><svg class="icon" viewBox="0 0 448 512"><path d="M407.6 64h-367C18.5 64 0 82.5.0 104.6v135.2C0 364.5 99.7 464 224.2 464c124 0 223.8-99.5 223.8-224.2V104.6c0-22.4-17.7-40.6-40.4-40.6zm-162 268.5c-12.4 11.8-31.4 11.1-42.4.0C89.5 223.6 88.3 227.4 88.3 209.3c0-16.9 13.8-30.7 30.7-30.7 17 0 16.1 3.8 105.2 89.3 90.6-86.9 88.6-89.3 105.5-89.3 16.9.0 30.7 13.8 30.7 30.7.0 17.8-2.9 15.7-114.8 123.2z"/></svg></button><button title="分享到 Flipboard" data-sharer=flipboard data-url=http://www.victorchu.info/posts/2026/12/d3f8a1c7/ data-title="RDD 的算子：map 是怎么变成 MapPartitionsRDD 的"><svg class="icon" viewBox="0 0 448 512"><path d="M0 32v448h448V32H0zm358.4 179.2h-89.6v89.6h-89.6v89.6H89.6V121.6h268.8v89.6z"/></svg></button><button title="分享到 微博" data-sharer=weibo data-url=http://www.victorchu.info/posts/2026/12/d3f8a1c7/ data-title="RDD 的算子：map 是怎么变成 MapPartitionsRDD 的" data-image=/feature-images/algorithm.webp><svg class="icon" viewBox="0 0 512 512"><path d="M407 177.6c7.6-24-13.4-46.8-37.4-41.7-22 4.8-28.8-28.1-7.1-32.8 50.1-10.9 92.3 37.1 76.5 84.8-6.8 21.2-38.8 10.8-32-10.3zM214.8 446.7C108.5 446.7.0 395.3.0 310.4c0-44.3 28-95.4 76.3-143.7C176 67 279.5 65.8 249.9 161c-4 13.1 12.3 5.7 12.3 6 79.5-33.6 140.5-16.8 114 51.4-3.7 9.4 1.1 10.9 8.3 13.1 135.7 42.3 34.8 215.2-169.7 215.2zm143.7-146.3c-5.4-55.7-78.5-94-163.4-85.7-84.8 8.6-148.8 60.3-143.4 116s78.5 94 163.4 85.7c84.8-8.6 148.8-60.3 143.4-116zM347.9 35.1c-25.9 5.6-16.8 43.7 8.3 38.3 72.3-15.2 134.8 52.8 111.7 124-7.4 24.2 29.1 37 37.4 12 31.9-99.8-55.1-195.9-157.4-174.3zm-78.5 311c-17.1 38.8-66.8 60-109.1 46.3-40.8-13.1-58-53.4-40.3-89.7 17.7-35.4 63.1-55.4 103.4-45.1 42 10.8 63.1 50.2 46 88.5zm-86.3-30c-12.9-5.4-30 .3-38 12.9-8.3 12.9-4.3 28 8.6 34 13.1 6 30.8.3 39.1-12.9 8-13.1 3.7-28.3-9.7-34zm32.6-13.4c-5.1-1.7-11.4.6-14.3 5.4-2.9 5.1-1.4 10.6 3.7 12.9 5.1 2 11.7-.3 14.6-5.4 2.8-5.2 1.1-10.9-4-12.9z"/></svg></button><button title="分享到 Evernote" data-sharer=evernote data-url=http://www.victorchu.info/posts/2026/12/d3f8a1c7/ data-title="RDD 的算子：map 是怎么变成 MapPartitionsRDD 的"><svg class="icon" viewBox="0 0 384 512"><path d="M120.82 132.21c1.6 22.31-17.55 21.59-21.61 21.59-68.93.0-73.64-1-83.58 3.34-.56.22-.74.0-.37-.37L123.79 46.45c.38-.37.6-.22.38.37-4.35 9.99-3.35 15.09-3.35 85.39zm79 308c-14.68-37.08 13-76.93 52.52-76.62 17.49.0 22.6 23.21 7.95 31.42-6.19 3.3-24.95 1.74-25.14 19.2-.05 17.09 19.67 25 31.2 24.89A45.64 45.64.0 00312 393.45v-.08c0-11.63-7.79-47.22-47.54-55.34-7.72-1.54-65-6.35-68.35-50.52-3.74 16.93-17.4 63.49-43.11 69.09-8.74 1.94-69.68 7.64-112.92-36.77.0.0-18.57-15.23-28.23-57.95-3.38-15.75-9.28-39.7-11.14-62 0-18 11.14-30.45 25.07-32.2 81 0 90 2.32 101-7.8 9.82-9.24 7.8-15.5 7.8-102.78 1-8.3 7.79-30.81 53.41-24.14 6 .86 31.91 4.18 37.48 30.64l64.26 11.15c20.43 3.71 70.94 7 80.6 57.94 22.66 121.09 8.91 238.46 7.8 238.46C362.15 485.53 267.06 480 267.06 480c-18.95-.23-54.25-9.4-67.27-39.83zm80.94-204.84c-1 1.92-2.2 6 .85 7 14.09 4.93 39.75 6.84 45.88 5.53 3.11-.25 3.05-4.43 2.48-6.65-3.53-21.85-40.83-26.5-49.24-5.92z"/></svg></button></div></div></div><div class=post-info-more><div class=post-tags><svg class="icon" viewBox="0 0 640 512"><path d="M497.941 225.941 286.059 14.059A48 48 0 00252.118.0H48C21.49.0.0 21.49.0 48v204.118a48 48 0 0014.059 33.941l211.882 211.882c18.744 18.745 49.136 18.746 67.882.0l204.118-204.118c18.745-18.745 18.745-49.137.0-67.882zM112 160c-26.51.0-48-21.49-48-48s21.49-48 48-48 48 21.49 48 48-21.49 48-48 48zm513.941 133.823L421.823 497.941c-18.745 18.745-49.137 18.745-67.882.0l-.36-.36L527.64 323.522c16.999-16.999 26.36-39.6 26.36-63.64s-9.362-46.641-26.36-63.64L331.397.0h48.721a48 48 0 0133.941 14.059l211.882 211.882c18.745 18.745 18.745 49.137.0 67.882z"/></svg>&nbsp;<a href=/tags/spark/>Spark</a>,&nbsp;<a href=/tags/big-data/>Big Data</a>,&nbsp;<a href=/tags/jvm/>JVM</a></div><div class=tw:print:hidden!><span><button class="tw:text-fgColor-link-muted tw:hover:text-fgColor-link-muted-hover" onclick=window.history.back()>返回</button></span>&nbsp;|&nbsp;<span><a href=/>主页</a></span></div></div><div class="post-nav tw:print:hidden"><a href=/posts/2026/12/be93470d/ class=prev rel=prev title="RDD 是什么：定义、能力与分类"><svg class="icon" viewBox="0 0 256 512"><path d="M31.7 239l136-136c9.4-9.4 24.6-9.4 33.9.0l22.6 22.6c9.4 9.4 9.4 24.6.0 33.9L127.9 256l96.4 96.4c9.4 9.4 9.4 24.6.0 33.9L201.7 409c-9.4 9.4-24.6 9.4-33.9.0l-136-136c-9.5-9.4-9.5-24.6-.1-34z"/></svg>RDD 是什么：定义、能力与分类</a>
+<a href=/posts/2026/12/c4bb4c7d/ class=next rel=next title="Job 是怎么来的：一个 Action 如何变成 Job">Job 是怎么来的：一个 Action 如何变成 Job<svg class="icon" viewBox="0 0 256 512"><path d="M224.3 273l-136 136c-9.4 9.4-24.6 9.4-33.9.0l-22.6-22.6c-9.4-9.4-9.4-24.6.0-33.9l96.4-96.4-96.4-96.4c-9.4-9.4-9.4-24.6.0-33.9L54.3 103c9.4-9.4 24.6-9.4 33.9.0l136 136c9.5 9.4 9.5 24.6.1 34z"/></svg></a></div></div><div id=comments class="tw:print:hidden! tw:pt-32 tw:pb-8"><div id=giscus></div><noscript>Please enable JavaScript to view the comments powered by <a href=https://giscus.app/>giscus</a>.</noscript></div></article></main><footer class=footer><div class=footer-container><div class=footer-line>由 <a href=https://gohugo.io/ target=_blank rel="noopener noreferrer" title="Hugo 0.171.0">Hugo</a> 强力驱动&nbsp;|&nbsp;本网站由<a href=https://pages.cloudflare.com/ rel=noopener target=_blank>Cloudflare Pages</a>提供 CDN加速/云存储服务&nbsp;|&nbsp;主题 - <a href=https://github.com/HEIGE-PCloud/DoIt target=_blank rel="noopener noreferrer" title="DoIt 1.0.2"><svg class="icon" viewBox="0 0 576 512"><path d="M402.3 344.9l32-32c5-5 13.7-1.5 13.7 5.7V464c0 26.5-21.5 48-48 48H48c-26.5.0-48-21.5-48-48V112c0-26.5 21.5-48 48-48h273.5c7.1.0 10.7 8.6 5.7 13.7l-32 32c-1.5 1.5-3.5 2.3-5.7 2.3H48v352h352V350.5c0-2.1.8-4.1 2.3-5.6zm156.6-201.8L296.3 405.7l-90.4 10c-26.2 2.9-48.5-19.2-45.6-45.6l10-90.4L432.9 17.1c22.9-22.9 59.9-22.9 82.7.0l43.2 43.2c22.9 22.9 22.9 60 .1 82.8zM460.1 174 402 115.9 216.2 301.8l-7.3 65.3 65.3-7.3L460.1 174zm64.8-79.7-43.2-43.2c-4.1-4.1-10.8-4.1-14.8.0L436 82l58.1 58.1 30.9-30.9c4-4.2 4-10.8-.1-14.9z"/></svg> DoIt</a></div><div class=footer-line><svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119.033 8 8 119.033 8 256s111.033 248 248 248 248-111.033 248-248S392.967 8 256 8zm0 448c-110.532.0-2e2-89.451-2e2-2e2.0-110.531 89.451-2e2 2e2-2e2 110.532.0 2e2 89.451 2e2 2e2.0 110.532-89.451 2e2-2e2 2e2zm107.351-101.064c-9.614 9.712-45.53 41.396-104.065 41.396-82.43.0-140.484-61.425-140.484-141.567.0-79.152 60.275-139.401 139.762-139.401 55.531.0 88.738 26.62 97.593 34.779a11.965 11.965.0 011.936 15.322l-18.155 28.113c-3.841 5.95-11.966 7.282-17.499 2.921-8.595-6.776-31.814-22.538-61.708-22.538-48.303.0-77.916 35.33-77.916 80.082.0 41.589 26.888 83.692 78.277 83.692 32.657.0 56.843-19.039 65.726-27.225 5.27-4.857 13.596-4.039 17.82 1.738l19.865 27.17a11.947 11.947.0 01-1.152 15.518z"/></svg>2016 - 2026<span class=author>&nbsp;<a href=/ target=_blank rel="noopener noreferrer">victorchutian</a></span>&nbsp;|&nbsp;<span class=license><a rel="license external nofollow noopener noreferrer" href=https://creativecommons.org/licenses/by-nc/4.0/ target=_blank>CC BY-NC 4.0</a></span><span class=icp-splitter>&nbsp;|&nbsp;</span><br class=icp-br><span class=icp><a href=https://beian.miit.gov.cn/ rel=noopener target=_blank>浙 ICP 备 18037908 号 - 1 </a></span><span class=icp-splitter>&nbsp;|&nbsp;</span><span class=icp><img src=/images/gongan.webp alt style=display:inline-block;vertical-align:middle><a href="https://beian.mps.gov.cn/#/query/webSearch?code=33010902002043" rel=noopener target=_blank>浙公网安备 33010902002043 号</a></span></div><div class=footer-line><script async src=https://busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js></script><span class=post-meta-item id=busuanzi_container_site_pv style=display:inline><span class=post-meta-item-icon><svg class="icon" viewBox="0 0 576 512"><path d="M288 144a110.94 110.94.0 00-31.24 5 55.4 55.4.0 017.24 27 56 56 0 01-56 56 55.4 55.4.0 01-27-7.24A111.71 111.71.0 10288 144zm284.52 97.4C518.29 135.59 410.93 64 288 64S57.68 135.64 3.48 241.41a32.35 32.35.0 000 29.19C57.71 376.41 165.07 448 288 448s230.32-71.64 284.52-177.41a32.35 32.35.0 000-29.19zM288 4e2c-98.65.0-189.09-55-237.93-144C98.91 167 189.34 112 288 112s189.09 55 237.93 144C477.1 345 386.66 4e2 288 4e2z"/></svg></span>
+<span class=site-pv title=总访问量><span id=busuanzi_value_site_pv></span></span></span></div><div class=footer-line></div></div></footer><div class="tw:print:hidden! tw:flex tw:flex-col tw:fixed tw:right-4 tw:bottom-4 tw:gap-2"><a href=#back-to-top id=back-to-top-button class="tw:transition-opacity tw:opacity-0 tw:block tw:bg-bgColor-secondary tw:rounded-full" style=padding:.6rem;line-height:1.3rem;font-size:1rem title=回到顶部><svg class="icon" viewBox="0 0 448 512"><path d="M34.9 289.5l-22.2-22.2c-9.4-9.4-9.4-24.6.0-33.9L207 39c9.4-9.4 24.6-9.4 33.9.0l194.3 194.3c9.4 9.4 9.4 24.6.0 33.9L413 289.4c-9.5 9.5-25 9.3-34.3-.4L264 168.6V456c0 13.3-10.7 24-24 24h-32c-13.3.0-24-10.7-24-24V168.6L69.2 289.1c-9.3 9.8-24.8 10-34.3.4z"/></svg>
+</a><button id=toc-drawer-button class="tw:block tw:bg-bgColor-secondary tw:rounded-full tw:md:hidden" style=padding:.6rem;line-height:1.3rem;font-size:1rem>
+<svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg>
+</button><a href=#comments id=view-comments class="tw:block tw:bg-bgColor-secondary tw:rounded-full" style=padding:.6rem;line-height:1.3rem;font-size:1rem title=查看评论>
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 32C114.6 32 0 125.1.0 240c0 49.6 21.4 95 57 130.7C44.5 421.1 2.7 466 2.2 466.5c-2.2 2.3-2.8 5.7-1.5 8.7S4.8 480 8 480c66.3.0 116-31.8 140.6-51.4 32.7 12.3 69 19.4 107.4 19.4 141.4.0 256-93.1 256-208S397.4 32 256 32z"/></svg></a></div><script type=module>
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+    mermaid.initialize({ startOnLoad: true, theme: (window.theme === 'dark' ? 'dark' : 'default') });
+</script><link rel=stylesheet href=/lib/katex/katex.min.91de51b2a3c53578693b4aaa70414d37.css integrity="md5-kd5RsqPFNXhpO0qqcEFNNw=="><link rel=preload as=style onload='this.onload=null,this.rel="stylesheet"' href=/lib/katex/copy-tex.min.727189e34fc67f1c2e7020d67aada5dc.css integrity="md5-cnGJ40/GfxwucCDWeq2l3A=="><noscript><link rel=stylesheet href=/lib/katex/copy-tex.min.727189e34fc67f1c2e7020d67aada5dc.css integrity="md5-cnGJ40/GfxwucCDWeq2l3A=="></noscript><script>window.config={"algoliasearch.min.js":"/lib/algoliasearch/algoliasearch-lite.umd.min.js","autocomplete.min.js":"/lib/autocomplete/autocomplete.min.js",comment:{giscus:{darkTheme:"catppuccin_frappe",dataCategory:"Announcements",dataCategoryId:"DIC_kwDORI9uYs4C15sc",dataEmitMetadata:"0",dataInputPosition:"top",dataLang:"zh-CN",dataLoading:"lazy",dataMapping:"pathname",dataReactionsEnabled:"1",dataRepo:"chutian0610/blog-comment",dataRepoId:"R_kgDORI9uYg",dataStrict:"0",lightTheme:"catppuccin_latte"}},data:{"desktop-header-typeit":"Victor's Code Journey","mobile-header-typeit":"Victor's Code Journey"},math:{delimiters:[{display:!0,left:"$$",right:"$$"},{display:!1,left:"$",right:"$"}],strict:!1},search:{algoliaAppID:"X9UOD4FSUP",algoliaIndex:"hugo",algoliaSearchKey:"fa32db1f02073025c69da8ebad0a6aa6",highlightTag:"em",maxResultLength:10,noResultsFound:"没有找到结果",snippetLength:50,type:"algolia"},sharerjs:!0,typeit:{cursorChar:null,cursorSpeed:null,data:{"desktop-header-typeit":["desktop-header-typeit"],"mobile-header-typeit":["mobile-header-typeit"]},duration:null,speed:null}}</script><script src=/lib/sharer/sharer.min.b834cfb885a9d1d9cc75ca8215372179.js integrity="md5-uDTPuIWp0dnMdcqCFTcheQ=="></script><script src=/lib/typeit/typeit.min.4297640b5eb76c2398632d6ec76a9f01.js integrity="md5-QpdkC163bCOYYy1ux2qfAQ=="></script><script src=/lib/katex/katex.min.45b33a9a36cb61ee90ff56f18e6cd422.js integrity="md5-RbM6mjbLYe6Q/1bxjmzUIg==" defer></script><script src=/lib/katex/auto-render.min.2499f8f84f6a72af275029af0206a56b.js integrity="md5-JJn4+E9qcq8nUCmvAgalaw==" defer></script><script src=/lib/katex/copy-tex.min.a0fd9fa48b9c1d387d2d59e0ddfadee1.js integrity="md5-oP2fpIucHTh9LVng3fre4Q==" defer></script><script src=/lib/katex/mhchem.min.0dafd1efdb3e2ee74d40d34ad711e1c3.js integrity="md5-Da/R79s+LudNQNNK1xHhww==" defer></script><script src=/js/katex.min.fe553ffa3b198412a148ec69e7a0879f.js integrity="md5-/lU/+jsZhBKhSOxp56CHnw==" defer></script><script src=/js/theme.min.e5b0e30da2a9e7865d1031d0694f0720.js integrity="md5-5bDjDaKp54ZdEDHQaU8HIA==" defer></script><script src=/js/giscus.min.0a8d3dd523c6e5ceba801eb2d1638101.js integrity="md5-Co091SPG5c66gB6y0WOBAQ==" defer></script><script type=speculationrules>
+  {
+    "prerender": [
+      {
+        "where": { "href_matches": "/*" },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+</script></body></html>

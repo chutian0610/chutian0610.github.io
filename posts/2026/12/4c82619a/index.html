@@ -1,0 +1,803 @@
+<!doctype html><html lang=zh-cn><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name=robots content="noodp"><title>Kyuubi 全景：一个多租户 SQL 网关的内部结构 - Victor's Code Journey</title><meta name=Description content="Kyuubi 把 SQL 协议层和引擎运行时拆开，中间用 Session 与 Operation 两种抽象衔接。这一篇讲四个核心角色、一次查询经过的五段链路，以及引擎侧跑的其实也是一个 Kyuubi Server。"><meta property="og:url" content="http://www.victorchu.info/posts/2026/12/4c82619a/"><meta property="og:site_name" content="Victor's Code Journey"><meta property="og:title" content="Kyuubi 全景：一个多租户 SQL 网关的内部结构"><meta property="og:description" content="Kyuubi 把 SQL 协议层和引擎运行时拆开，中间用 Session 与 Operation 两种抽象衔接。这一篇讲四个核心角色、一次查询经过的五段链路，以及引擎侧跑的其实也是一个 Kyuubi Server。"><meta property="og:locale" content="zh_cn"><meta property="og:type" content="article"><meta property="article:section" content="posts"><meta property="article:published_time" content="2026-12-09T11:48:47+08:00"><meta property="article:modified_time" content="2026-12-09T11:48:47+08:00"><meta property="article:tag" content="Kyuubi"><meta property="article:tag" content="Big Data"><meta property="article:tag" content="SQL"><meta property="og:image" content="http://www.victorchu.info/blog-solid.svg"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/0c28a952/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/efea34e0/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/9c833610/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/e0c9e820/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/867a8e37/"><meta name=twitter:card content="summary_large_image"><meta name=twitter:image content="http://www.victorchu.info/blog-solid.svg"><meta name=twitter:title content="Kyuubi 全景：一个多租户 SQL 网关的内部结构"><meta name=twitter:description content="Kyuubi 把 SQL 协议层和引擎运行时拆开，中间用 Session 与 Operation 两种抽象衔接。这一篇讲四个核心角色、一次查询经过的五段链路，以及引擎侧跑的其实也是一个 Kyuubi Server。"><meta name=application-name content="Victor's Code Journey"><meta name=apple-mobile-web-app-title content="Victor's Code Journey"><meta name=theme-color content="#f8f8f8"><link rel="shortcut icon" type=image/x-icon href=/favicon.ico><link rel=icon type=image/png sizes=32x32 href=/favicon-32x32.png><link rel=icon type=image/png sizes=16x16 href=/favicon-16x16.png><link rel=apple-touch-icon sizes=180x180 href=/apple-touch-icon.png><link rel=canonical href=http://www.victorchu.info/posts/2026/12/4c82619a/><link rel=prev href=http://www.victorchu.info/posts/2026/12/71be9370/><link rel=next href=http://www.victorchu.info/posts/2026/12/0c28a952/><link rel=stylesheet href=/css/main.min.9b93a0246d9ea70fea71f5f1a0c75db3.css integrity="md5-m5OgJG2epw/qcfXxoMddsw=="><link rel=stylesheet href=/css/style.min.675564b84038a1267b4387e49073d656.css integrity="md5-Z1VkuEA4oSZ7Q4fkkHPWVg=="><script type=application/ld+json>{"@context":"https://schema.org","@type":"BlogPosting","headline":"Kyuubi 全景：一个多租户 SQL 网关的内部结构","inLanguage":"zh-cn","mainEntityOfPage":{"@type":"WebPage","@id":"http://www.victorchu.info/posts/2026/12/4c82619a/"},"image":[{"@type":"ImageObject","url":"http://www.victorchu.info/feature-images/distribute.webp","width":554,"height":400}],"genre":"posts","keywords":["Kyuubi","Big Data","SQL"],"wordcount":6528,"url":"http://www.victorchu.info/posts/2026/12/4c82619a/","datePublished":"2026-12-09T11:48:47+08:00","dateModified":"2026-12-09T11:48:47+08:00","publisher":{"@type":"Organization","name":"victorchutian"},"author":[{"@type":"Person","name":"victorchutian","url":"http://www.victorchu.info/authors/victorchutian/"}],"description":"Kyuubi 把 SQL 协议层和引擎运行时拆开，中间用 Session 与 Operation 两种抽象衔接。这一篇讲四个核心角色、一次查询经过的五段链路，以及引擎侧跑的其实也是一个 Kyuubi Server。"}</script></head><body data-instant-intensity=viewport class="tw:flex tw:min-h-screen tw:flex-col"><script>function setTheme(e){document.body.setAttribute("theme",e),document.documentElement.className=e,document.documentElement.style.setProperty("color-scheme",e==="light"?"light":"dark"),e==="light"?document.documentElement.classList.remove("dark"):document.documentElement.classList.add("dark"),window.theme=e,window.isDark=window.theme!=="light"}function saveTheme(e){window.localStorage&&localStorage.setItem("theme",e)}function getMeta(e){const t=document.getElementsByTagName("meta");for(let n=0;n<t.length;n++)if(t[n].getAttribute("name")===e)return t[n];return""}if(window.localStorage&&localStorage.getItem("theme")){let e=localStorage.getItem("theme");e==="light"||e==="dark"?setTheme(e):setTheme(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}else"auto"==="light"||"auto"==="dark"?(setTheme("auto"),saveTheme("auto")):(saveTheme("auto"),setTheme(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"));let metaColors={light:"#f8f8f8",dark:"#161b22"};getMeta("theme-color").content=metaColors[document.body.getAttribute("theme")],window.switchThemeEventSet=new Set</script><div id=back-to-top></div><div id=mask></div><header class="desktop tw:print:hidden!" id=header-desktop><div class=header-wrapper><div class=header-title><a href=/ title="Victor's Code Journey"><img class="tw:inline tw:align-text-bottom tw:mr-1" src=/images/blog-solid.svg alt="Victor's Code Journey" height=32 width=32><span id=desktop-header-typeit class=typeit></span></a></div><div class=menu><div class=menu-inner><a class=menu-item href=/posts/>所有文章 </a><a class=menu-item href=/tags/>标签 </a><a class=menu-item href=/categories/>分类 </a><a class=menu-item href=/series/>系列 </a><a class=menu-item href=/about/>关于 </a><span class="menu-item delimiter"></span><span class="menu-item search" id=search-desktop>
+<input type=text placeholder="Search ..." id=search-input-desktop>
+<button class="search-button search-toggle" id=search-toggle-desktop title=搜索>
+<svg class="icon" viewBox="0 0 512 512"><path d="M505 442.7 405.3 343c-4.5-4.5-10.6-7-17-7H372c27.6-35.3 44-79.7 44-128C416 93.1 322.9.0 208 0S0 93.1.0 208s93.1 208 208 208c48.3.0 92.7-16.4 128-44v16.3c0 6.4 2.5 12.5 7 17l99.7 99.7c9.4 9.4 24.6 9.4 33.9.0l28.3-28.3c9.4-9.4 9.4-24.6.1-34zM208 336c-70.7.0-128-57.2-128-128 0-70.7 57.2-128 128-128 70.7.0 128 57.2 128 128 0 70.7-57.2 128-128 128z"/></svg>
+</button>
+<button class="search-button search-clear" id=search-clear-desktop title=清空>
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119 8 8 119 8 256s111 248 248 248 248-111 248-248S393 8 256 8zm121.6 313.1c4.7 4.7 4.7 12.3.0 17L338 377.6c-4.7 4.7-12.3 4.7-17 0L256 312l-65.1 65.6c-4.7 4.7-12.3 4.7-17 0L134.4 338c-4.7-4.7-4.7-12.3.0-17l65.6-65-65.6-65.1c-4.7-4.7-4.7-12.3.0-17l39.6-39.6c4.7-4.7 12.3-4.7 17 0l65 65.7 65.1-65.6c4.7-4.7 12.3-4.7 17 0l39.6 39.6c4.7 4.7 4.7 12.3.0 17L312 256l65.6 65.1z"/></svg>
+</button>
+<span class="search-button search-loading tw:animate-spin" id=search-loading-desktop><svg class="icon" viewBox="0 0 512 512"><path d="M304 48c0 26.51-21.49 48-48 48s-48-21.49-48-48 21.49-48 48-48 48 21.49 48 48zm-48 368c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zm208-208c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zM96 256c0-26.51-21.49-48-48-48S0 229.49.0 256s21.49 48 48 48 48-21.49 48-48zm12.922 99.078c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.491-48-48-48zm294.156.0c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.49-48-48-48zM108.922 60.922c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.491-48-48-48z"/></svg>
+</span></span><button class="menu-item theme-switch" aria-label=切换主题>
+<svg class="icon" viewBox="0 0 512 512"><path d="M8 256c0 136.966 111.033 248 248 248s248-111.034 248-248S392.966 8 256 8 8 119.033 8 256zm248 184V72c101.705.0 184 82.311 184 184 0 101.705-82.311 184-184 184z"/></svg></button></div></div></div></header><header class="mobile tw:print:hidden!" id=header-mobile><div class=header-container><div class=header-wrapper><div class=header-title><a href=/ title="Victor's Code Journey"><img class="tw:inline tw:align-text-bottom tw:mr-1" src=/images/blog-solid.svg alt="Victor's Code Journey" height=32 width=32><span id=mobile-header-typeit class=typeit></span></a></div><div class=menu-toggle id=menu-toggle-mobile><span></span><span></span><span></span></div></div><div class=menu id=menu-mobile><div class=search-wrapper><div class="search mobile" id=search-mobile><input type=text placeholder="Search ..." id=search-input-mobile>
+<button class="search-button search-toggle tw:h-10" id=search-toggle-mobile title=搜索>
+<svg class="icon" viewBox="0 0 512 512"><path d="M505 442.7 405.3 343c-4.5-4.5-10.6-7-17-7H372c27.6-35.3 44-79.7 44-128C416 93.1 322.9.0 208 0S0 93.1.0 208s93.1 208 208 208c48.3.0 92.7-16.4 128-44v16.3c0 6.4 2.5 12.5 7 17l99.7 99.7c9.4 9.4 24.6 9.4 33.9.0l28.3-28.3c9.4-9.4 9.4-24.6.1-34zM208 336c-70.7.0-128-57.2-128-128 0-70.7 57.2-128 128-128 70.7.0 128 57.2 128 128 0 70.7-57.2 128-128 128z"/></svg>
+</button>
+<button class="search-button search-clear tw:h-fit" id=search-clear-mobile title=清空>
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119 8 8 119 8 256s111 248 248 248 248-111 248-248S393 8 256 8zm121.6 313.1c4.7 4.7 4.7 12.3.0 17L338 377.6c-4.7 4.7-12.3 4.7-17 0L256 312l-65.1 65.6c-4.7 4.7-12.3 4.7-17 0L134.4 338c-4.7-4.7-4.7-12.3.0-17l65.6-65-65.6-65.1c-4.7-4.7-4.7-12.3.0-17l39.6-39.6c4.7-4.7 12.3-4.7 17 0l65 65.7 65.1-65.6c4.7-4.7 12.3-4.7 17 0l39.6 39.6c4.7 4.7 4.7 12.3.0 17L312 256l65.6 65.1z"/></svg>
+</button>
+<span class="search-button search-loading tw:animate-spin" id=search-loading-mobile><svg class="icon" viewBox="0 0 512 512"><path d="M304 48c0 26.51-21.49 48-48 48s-48-21.49-48-48 21.49-48 48-48 48 21.49 48 48zm-48 368c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zm208-208c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zM96 256c0-26.51-21.49-48-48-48S0 229.49.0 256s21.49 48 48 48 48-21.49 48-48zm12.922 99.078c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.491-48-48-48zm294.156.0c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.49-48-48-48zM108.922 60.922c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.491-48-48-48z"/></svg></span></div><button class=search-cancel id=search-cancel-mobile>
+取消</button></div><a class=menu-item href=/posts/ title>所有文章</a><a class=menu-item href=/tags/ title>标签</a><a class=menu-item href=/categories/ title>分类</a><a class=menu-item href=/series/ title>系列</a><a class=menu-item href=/about/ title>关于</a><button class="menu-item theme-switch tw:w-full" aria-label=切换主题>
+<svg class="icon" viewBox="0 0 512 512"><path d="M8 256c0 136.966 111.033 248 248 248s248-111.034 248-248S392.966 8 256 8 8 119.033 8 256zm248 184V72c101.705.0 184 82.311 184 184 0 101.705-82.311 184-184 184z"/></svg></button></div></div></header><div class="search-dropdown desktop"><div id=search-dropdown-desktop></div></div><div class="search-dropdown mobile"><div id=search-dropdown-mobile></div></div><main class="tw:mx-4 tw:flex-1"><div class="toc tw:print:hidden!" id=toc-auto><h2 class=toc-title>目录</h2><div class="toc-content always-active" id=toc-content-auto><nav id=TableOfContents><ul><li><a href=#一四个角色>一、四个角色</a></li><li><a href=#二一次查询的五段链路>二、一次查询的五段链路</a><ul><li><a href=#21-连接四种前端协议>2.1 连接：四种前端协议</a></li><li><a href=#22-开会话引擎是在这一步起来的>2.2 开会话：引擎是在这一步起来的</a></li><li><a href=#23-交语句先看是不是服务端自己能干的>2.3 交语句：先看是不是服务端自己能干的</a></li><li><a href=#24-跑与等一个-operation-的后台线程>2.4 跑与等：一个 Operation 的后台线程</a></li><li><a href=#25-取结果与收尾>2.5 取结果与收尾</a></li></ul></li><li><a href=#三引擎侧其实也是一个-kyuubi-server>三、引擎侧其实也是一个 Kyuubi Server</a><ul><li><a href=#31-两种形态引擎自己算还是引擎只转发>3.1 两种形态：引擎自己算，还是引擎只转发</a></li><li><a href=#32-flink同一种协议两种启动方式>3.2 Flink：同一种协议，两种启动方式</a></li><li><a href=#33-trino引擎是-trino-的客户端>3.3 Trino：引擎是 Trino 的客户端</a></li><li><a href=#34-hivejdbcdata-agent三个轻量引擎>3.4 Hive、JDBC、Data Agent：三个轻量引擎</a></li><li><a href=#35-引擎和-kyuubi-的三段关系>3.5 引擎和 Kyuubi 的三段关系</a></li><li><a href=#36-远端引擎引擎不一定在本机>3.6 远端引擎：引擎不一定在本机</a></li></ul></li><li><a href=#四operation-的状态机>四、Operation 的状态机</a></li><li><a href=#五引擎共享五档-sharelevel>五、引擎共享：五档 ShareLevel</a></li><li><a href=#源码坐标>源码坐标</a></li><li><a href=#参考资料>参考资料</a></li></ul></nav></div></div><dialog id=toc-dialog class="tw:max-w-full tw:w-full tw:max-h-full tw:h-full tw:ml-16"><div class="toc tw:mx-4 tw:max-w-full"><h2 class="tw:mx-0 tw:my-6 tw:uppercase tw:text-2xl">目录</h2><div class=toc-content><nav id=TableOfContents><ul><li><a href=#一四个角色>一、四个角色</a></li><li><a href=#二一次查询的五段链路>二、一次查询的五段链路</a><ul><li><a href=#21-连接四种前端协议>2.1 连接：四种前端协议</a></li><li><a href=#22-开会话引擎是在这一步起来的>2.2 开会话：引擎是在这一步起来的</a></li><li><a href=#23-交语句先看是不是服务端自己能干的>2.3 交语句：先看是不是服务端自己能干的</a></li><li><a href=#24-跑与等一个-operation-的后台线程>2.4 跑与等：一个 Operation 的后台线程</a></li><li><a href=#25-取结果与收尾>2.5 取结果与收尾</a></li></ul></li><li><a href=#三引擎侧其实也是一个-kyuubi-server>三、引擎侧其实也是一个 Kyuubi Server</a><ul><li><a href=#31-两种形态引擎自己算还是引擎只转发>3.1 两种形态：引擎自己算，还是引擎只转发</a></li><li><a href=#32-flink同一种协议两种启动方式>3.2 Flink：同一种协议，两种启动方式</a></li><li><a href=#33-trino引擎是-trino-的客户端>3.3 Trino：引擎是 Trino 的客户端</a></li><li><a href=#34-hivejdbcdata-agent三个轻量引擎>3.4 Hive、JDBC、Data Agent：三个轻量引擎</a></li><li><a href=#35-引擎和-kyuubi-的三段关系>3.5 引擎和 Kyuubi 的三段关系</a></li><li><a href=#36-远端引擎引擎不一定在本机>3.6 远端引擎：引擎不一定在本机</a></li></ul></li><li><a href=#四operation-的状态机>四、Operation 的状态机</a></li><li><a href=#五引擎共享五档-sharelevel>五、引擎共享：五档 ShareLevel</a></li><li><a href=#源码坐标>源码坐标</a></li><li><a href=#参考资料>参考资料</a></li></ul></nav></div></div></dialog><script>document.getElementsByTagName("main")[0].setAttribute("autoTOC","true")</script><article class="page single tw:print:w-full! tw:print:max-w-none! tw:print:m-0! tw:print:p-0!"><h1 class=single-title data-pagefind-meta=date:2026-12-09 data-pagefind-body>Kyuubi 全景：一个多租户 SQL 网关的内部结构</h1><div class=post-meta><div class=post-meta-line><span class=post-author><span class=author><span class=screen-reader-text></span><a href=http://www.victorchu.info/authors/victorchutian/>victorchutian</a></span>
+</span>&nbsp;<span class=post-category>收录于 </span>&nbsp;<span class=post-category>类别 <a href=/categories/kyuubi/><svg class="icon" viewBox="0 0 512 512"><path d="M464 128H272l-54.63-54.63c-6-6-14.14-9.37-22.63-9.37H48C21.49 64 0 85.49.0 112v288c0 26.51 21.49 48 48 48h416c26.51.0 48-21.49 48-48V176c0-26.51-21.49-48-48-48zm0 272H48V112h140.12l54.63 54.63c6 6 14.14 9.37 22.63 9.37H464v224z"/></svg>Kyuubi</a></span>&nbsp;<span class=post-category>和</span>&nbsp;<span class=post-series>系列 <a href=/series/kyuubi-%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90/><svg class="icon" viewBox="0 0 512 512"><path d="M464 32H48C21.49 32 0 53.49.0 80v352c0 26.51 21.49 48 48 48h416c26.51.0 48-21.49 48-48V80c0-26.51-21.49-48-48-48zm-6 4e2H54a6 6 0 01-6-6V86a6 6 0 016-6h404a6 6 0 016 6v340a6 6 0 01-6 6zm-42-92v24c0 6.627-5.373 12-12 12H204c-6.627.0-12-5.373-12-12v-24c0-6.627 5.373-12 12-12h2e2c6.627.0 12 5.373 12 12zm0-96v24c0 6.627-5.373 12-12 12H204c-6.627.0-12-5.373-12-12v-24c0-6.627 5.373-12 12-12h2e2c6.627.0 12 5.373 12 12zm0-96v24c0 6.627-5.373 12-12 12H204c-6.627.0-12-5.373-12-12v-24c0-6.627 5.373-12 12-12h2e2c6.627.0 12 5.373 12 12zm-252 12c0 19.882-16.118 36-36 36s-36-16.118-36-36 16.118-36 36-36 36 16.118 36 36zm0 96c0 19.882-16.118 36-36 36s-36-16.118-36-36 16.118-36 36-36 36 16.118 36 36zm0 96c0 19.882-16.118 36-36 36s-36-16.118-36-36 16.118-36 36-36 36 16.118 36 36z"/></svg>Kyuubi 源码分析</a></span></div><div class=post-meta-line><svg class="icon" viewBox="0 0 448 512"><path d="M148 288h-40c-6.6.0-12-5.4-12-12v-40c0-6.6 5.4-12 12-12h40c6.6.0 12 5.4 12 12v40c0 6.6-5.4 12-12 12zm108-12v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm96 0v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm-96 96v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm-96 0v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm192 0v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm96-260v352c0 26.5-21.5 48-48 48H48c-26.5.0-48-21.5-48-48V112c0-26.5 21.5-48 48-48h48V12c0-6.6 5.4-12 12-12h40c6.6.0 12 5.4 12 12v52h128V12c0-6.6 5.4-12 12-12h40c6.6.0 12 5.4 12 12v52h48c26.5.0 48 21.5 48 48zm-48 346V160H48v298c0 3.3 2.7 6 6 6h340c3.3.0 6-2.7 6-6z"/></svg>&nbsp;<time datetime=2026-12-09>2026-12-09</time>&nbsp;<svg class="icon" viewBox="0 0 576 512"><path d="M402.3 344.9l32-32c5-5 13.7-1.5 13.7 5.7V464c0 26.5-21.5 48-48 48H48c-26.5.0-48-21.5-48-48V112c0-26.5 21.5-48 48-48h273.5c7.1.0 10.7 8.6 5.7 13.7l-32 32c-1.5 1.5-3.5 2.3-5.7 2.3H48v352h352V350.5c0-2.1.8-4.1 2.3-5.6zm156.6-201.8L296.3 405.7l-90.4 10c-26.2 2.9-48.5-19.2-45.6-45.6l10-90.4L432.9 17.1c22.9-22.9 59.9-22.9 82.7.0l43.2 43.2c22.9 22.9 22.9 60 .1 82.8zM460.1 174 402 115.9 216.2 301.8l-7.3 65.3 65.3-7.3L460.1 174zm64.8-79.7-43.2-43.2c-4.1-4.1-10.8-4.1-14.8.0L436 82l58.1 58.1 30.9-30.9c4-4.2 4-10.8-.1-14.9z"/></svg>&nbsp;<time datetime=2026-12-09>2026-12-09</time>&nbsp;<svg class="icon" viewBox="0 0 512 512"><path d="M497.9 142.1l-46.1 46.1c-4.7 4.7-12.3 4.7-17 0l-111-111c-4.7-4.7-4.7-12.3.0-17l46.1-46.1c18.7-18.7 49.1-18.7 67.9.0l60.1 60.1c18.8 18.7 18.8 49.1.0 67.9zM284.2 99.8 21.6 362.4.4 483.9c-2.9 16.4 11.4 30.6 27.8 27.8l121.5-21.3 262.6-262.6c4.7-4.7 4.7-12.3.0-17l-111-111c-4.8-4.7-12.4-4.7-17.1.0zM124.1 339.9c-5.5-5.5-5.5-14.3.0-19.8l154-154c5.5-5.5 14.3-5.5 19.8.0s5.5 14.3.0 19.8l-154 154c-5.5 5.5-14.3 5.5-19.8.0zM88 424h48v36.3l-64.5 11.3-31.1-31.1L51.7 376H88v48z"/></svg>&nbsp;约 6528 字&nbsp;
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119 8 8 119 8 256s111 248 248 248 248-111 248-248S393 8 256 8zm0 448c-110.5.0-2e2-89.5-2e2-2e2S145.5 56 256 56s2e2 89.5 2e2 2e2-89.5 2e2-2e2 2e2zm61.8-104.4-84.9-61.7c-3.1-2.3-4.9-5.9-4.9-9.7V116c0-6.6 5.4-12 12-12h32c6.6.0 12 5.4 12 12v141.7l66.8 48.6c5.4 3.9 6.5 11.4 2.6 16.8L334.6 349c-3.9 5.3-11.4 6.5-16.8 2.6z"/></svg>&nbsp;预计阅读 29 分钟&nbsp;&nbsp;<span id=busuanzi_container_page_pv>本文阅读量 <span id=busuanzi_value_page_pv></span> 次</span></div></div><div class=featured-image><img loading=eager src=/feature-images/distribute.webp alt="Kyuubi 把 SQL 协议层和引擎运行时拆开，中间用 Session 与 Operation 两种抽象衔接。这一篇讲四个核心角色、一次查询经过的五段链路，以及引擎侧跑的其实也是一个 Kyuubi Server。" height=400 width=554></div><div class="details series-nav open"><div class="details-summary series-title"><span>系列 - Kyuubi 源码分析</span>
+<span class=details-icon><svg class="icon" viewBox="0 0 256 512"><path d="M224.3 273l-136 136c-9.4 9.4-24.6 9.4-33.9.0l-22.6-22.6c-9.4-9.4-9.4-24.6.0-33.9l96.4-96.4-96.4-96.4c-9.4-9.4-9.4-24.6.0-33.9L54.3 103c9.4-9.4 24.6-9.4 33.9.0l136 136c9.5 9.4 9.5 24.6.1 34z"/></svg></span></div><div class="details-content series-content"><nav><ul><li><span class=active>Kyuubi 全景：一个多租户 SQL 网关的内部结构</span></li><li><a href=/posts/2026/12/0c28a952/>Kyuubi 源码分析 02：会话与操作的完整生命周期</a></li><li><a href=/posts/2026/12/efea34e0/>Kyuubi 源码分析 03：引擎共享与 Share Level</a></li><li><a href=/posts/2026/12/9c833610/>Kyuubi 源码分析 04：服务发现与多实例高可用</a></li><li><a href=/posts/2026/12/e0c9e820/>Kyuubi 源码分析 05：批处理作业的提交与状态</a></li><li><a href=/posts/2026/12/867a8e37/>Kyuubi 源码分析 06：资源治理与可观测</a></li></ul></nav></div></div><div class="details toc tw:print:block!" id=toc-static data-kept><div class="details-summary toc-title"><span>目录</span>
+<span class=details-icon><svg class="icon" viewBox="0 0 256 512"><path d="M224.3 273l-136 136c-9.4 9.4-24.6 9.4-33.9.0l-22.6-22.6c-9.4-9.4-9.4-24.6.0-33.9l96.4-96.4-96.4-96.4c-9.4-9.4-9.4-24.6.0-33.9L54.3 103c9.4-9.4 24.6-9.4 33.9.0l136 136c9.5 9.4 9.5 24.6.1 34z"/></svg></span></div><div class="details-content toc-content" id=toc-content-static><nav id=TableOfContents><ul><li><a href=#一四个角色>一、四个角色</a></li><li><a href=#二一次查询的五段链路>二、一次查询的五段链路</a><ul><li><a href=#21-连接四种前端协议>2.1 连接：四种前端协议</a></li><li><a href=#22-开会话引擎是在这一步起来的>2.2 开会话：引擎是在这一步起来的</a></li><li><a href=#23-交语句先看是不是服务端自己能干的>2.3 交语句：先看是不是服务端自己能干的</a></li><li><a href=#24-跑与等一个-operation-的后台线程>2.4 跑与等：一个 Operation 的后台线程</a></li><li><a href=#25-取结果与收尾>2.5 取结果与收尾</a></li></ul></li><li><a href=#三引擎侧其实也是一个-kyuubi-server>三、引擎侧其实也是一个 Kyuubi Server</a><ul><li><a href=#31-两种形态引擎自己算还是引擎只转发>3.1 两种形态：引擎自己算，还是引擎只转发</a></li><li><a href=#32-flink同一种协议两种启动方式>3.2 Flink：同一种协议，两种启动方式</a></li><li><a href=#33-trino引擎是-trino-的客户端>3.3 Trino：引擎是 Trino 的客户端</a></li><li><a href=#34-hivejdbcdata-agent三个轻量引擎>3.4 Hive、JDBC、Data Agent：三个轻量引擎</a></li><li><a href=#35-引擎和-kyuubi-的三段关系>3.5 引擎和 Kyuubi 的三段关系</a></li><li><a href=#36-远端引擎引擎不一定在本机>3.6 远端引擎：引擎不一定在本机</a></li></ul></li><li><a href=#四operation-的状态机>四、Operation 的状态机</a></li><li><a href=#五引擎共享五档-sharelevel>五、引擎共享：五档 ShareLevel</a></li><li><a href=#源码坐标>源码坐标</a></li><li><a href=#参考资料>参考资料</a></li></ul></nav></div></div><div class=content id=content data-pagefind-body><p>在 Hive 时代，给 BI 工具一个查询入口的标准做法是 HiveServer2：客户端连上去，执行 SQL，拿回结果。
+Spark 出来之后，Spark Thrift Server 提供了同样的接口，BI 工具换个连接串就能查 Spark。</p><p>但用着用着，会撞上三堵墙。</p><p><strong>第一，所有人共用一个 JVM。</strong> Spark Thrift Server 进程就是一个 Spark 应用——一个 driver、一个 JVM，
+所有连上来的用户共享它。某个用户跑一条大查询，整个服务卡住，别的用户一起陪着卡。</p><p><strong>第二，引擎被写死了。</strong> 客户端认的是 Thrift/HiveServer2 协议，可服务端只能是 Spark。
+想换成 Trino 或 Flink，客户端接入方式、权限模型、运维手段要全部重做一遍。</p><p><strong>第三，资源没法按人分。</strong> 认证可以在连接时做完，但所有用户的 SQL 都跑在同一个 driver 里，
+谁的查询重、谁的查询多，服务端区分不了，也就谈不上配额、按人限并发，
+或者给某个部门单独留一份资源。</p><p>Kyuubi 解决的就是这三件事。它的做法不是去修补 Spark Thrift Server，
+而是<strong>把「协议层」和「引擎运行时」拆成两段</strong>，中间用两种抽象衔接：
+Session 是一次连接，Operation 是一次可执行单元。</p><p>拆开之后的直接结果是：<strong>Kyuubi Server 自己不跑任何 SQL</strong>，
+它只做协议终结、会话管理和操作调度，真正的执行发生在独立的引擎进程里。
+引擎那一侧跑的又是一个精简版的 Kyuubi Server，这是第三章要讲的事。</p><p>本文的源码基线是 Apache Kyuubi <code>v1.12.0</code>（commit <code>bca17a7b</code>），
+下文所有类名与文件路径都对应这个版本。</p><div class=table-wrapper><table><thead><tr><th>层次</th><th>回答的问题</th><th>核心标识</th><th>本文对应章节</th></tr></thead><tbody><tr><td>协议层</td><td>客户端连的是谁</td><td><code>TFrontendService</code></td><td>第二章</td></tr><tr><td>会话层</td><td>一次连接对应什么</td><td><code>KyuubiSessionImpl</code></td><td>第二章</td></tr><tr><td>操作层</td><td>一次执行的状态怎么管</td><td><code>Operation</code></td><td>第四章</td></tr><tr><td>引擎层</td><td>SQL 到底谁在跑</td><td><code>EngineRef</code> / <code>Engine</code></td><td>第三章</td></tr></tbody></table></div><h2 id=一四个角色 class=headerLink><a href=#%e4%b8%80%e5%9b%9b%e4%b8%aa%e8%a7%92%e8%89%b2 class=header-mark></a>一、四个角色</h2><p>先分清四个角色，后面所有讨论都建立在这四个词上。它们在 Kyuubi 里不是同一层的概念，
+混用容易在读源码时踩坑。</p><div class=table-wrapper><table><thead><tr><th>角色</th><th>一句话职责</th><th>关键类</th></tr></thead><tbody><tr><td>Kyuubi Server</td><td>面向客户端的多租户 SQL 网关，不承载引擎运行时</td><td><code>KyuubiServer</code></td></tr><tr><td>Session</td><td>客户端与 Kyuubi Server 的一次会话，绑定身份与配置</td><td><code>KyuubiSessionImpl</code></td></tr><tr><td>Operation</td><td>会话内的一次可执行单元，有独立句柄与状态</td><td><code>ExecuteStatement</code></td></tr><tr><td>Engine</td><td>由 Kyuubi 启动的后端引擎应用</td><td><code>SparkSQLEngine</code> 等</td></tr></tbody></table></div><pre class=mermaid>flowchart TB
+    C["BI 工具 / JDBC 客户端"]
+    subgraph KS["Kyuubi Server 进程"]
+        F["TFrontendService<br>Thrift Binary / Thrift HTTP / REST / Trino"]
+        SM["SessionManager<br>KyuubiSessionImpl"]
+        OM["OperationManager<br>Operation"]
+        F --> SM --> OM
+    end
+    subgraph EP["Engine 进程"]
+        EF["精简版 Kyuubi Server<br>TBinaryFrontendService"]
+        RT["Spark / Flink / Trino 运行时"]
+        EF --> RT
+    end
+    C -->|"Thrift，标准 JDBC 协议"| F
+    OM -->|"Thrift 协议"| EF
+</pre><p>图里最值得看的是最下面那条箭头：<strong>Kyuubi Server 访问引擎时是客户端</strong>，
+不是服务端。引擎对外暴露一个 Thrift 前端服务，Kyuubi Server 反过来当客户端连上去。
+第三章会展开这件事——Kyuubi 能支持多种引擎，靠的是这条边界。</p><h2 id=二一次查询的五段链路 class=headerLink><a href=#%e4%ba%8c%e4%b8%80%e6%ac%a1%e6%9f%a5%e8%af%a2%e7%9a%84%e4%ba%94%e6%ae%b5%e9%93%be%e8%b7%af class=header-mark></a>二、一次查询的五段链路</h2><p>把一条 <code>SELECT</code> 从客户端到结果完整的路径拆开，一共五段，每一段都能落到具体的源码位置。</p><pre class=mermaid>sequenceDiagram
+    participant C as JDBC 客户端
+    participant F as TFrontendService
+    participant S as KyuubiSessionImpl
+    participant R as EngineRef
+    participant E as Engine 进程
+    C->>F: OpenSession
+    F->>S: openSession()
+    S->>R: LaunchEngine operation
+    R->>E: spark-submit 拉起引擎
+    E-->>R: 注册到服务发现
+    R-->>S: 返回 host:port
+    S->>E: Thrift OpenSession
+    C->>F: ExecuteStatement
+    F->>S: executeStatement()
+    S->>E: Thrift ExecuteStatement
+    loop 引擎执行期间
+        S->>E: GetOperationStatus
+    end
+    C->>F: FetchResults
+</pre><h3 id=21-连接四种前端协议 class=headerLink><a href=#21-%e8%bf%9e%e6%8e%a5%e5%9b%9b%e7%a7%8d%e5%89%8d%e7%ab%af%e5%8d%8f%e8%ae%ae class=header-mark></a>2.1 连接：四种前端协议</h3><p>Kyuubi Server 对外提供哪几种协议，是在 <code>KyuubiServer</code> 里直接枚举的：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-1 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-server/src/main/scala/org/apache/kyuubi/server/KyuubiServer.scala
+</span></span></span><span class=line><span class=cl><span class=k>override</span> <span class=k>lazy</span> <span class=k>val</span> <span class=n>frontendServices</span><span class=k>:</span> <span class=kt>Seq</span><span class=o>[</span><span class=kt>AbstractFrontendService</span><span class=o>]</span> <span class=k>=</span>
+</span></span><span class=line><span class=cl>  <span class=n>conf</span><span class=o>.</span><span class=n>get</span><span class=o>(</span><span class=nc>FRONTEND_PROTOCOLS</span><span class=o>).</span><span class=n>map</span><span class=o>(</span><span class=nc>FrontendProtocols</span><span class=o>.</span><span class=n>withName</span><span class=o>).</span><span class=n>map</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=k>case</span> <span class=nc>THRIFT_BINARY</span> <span class=k>=&gt;</span> <span class=k>new</span> <span class=nc>KyuubiTBinaryFrontendService</span><span class=o>(</span><span class=k>this</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>    <span class=k>case</span> <span class=nc>THRIFT_HTTP</span>   <span class=k>=&gt;</span> <span class=k>new</span> <span class=nc>KyuubiTHttpFrontendService</span><span class=o>(</span><span class=k>this</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>    <span class=k>case</span> <span class=nc>REST</span>          <span class=k>=&gt;</span> <span class=k>new</span> <span class=nc>KyuubiRestFrontendService</span><span class=o>(</span><span class=k>this</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>    <span class=k>case</span> <span class=nc>TRINO</span>         <span class=k>=&gt;</span> <span class=k>new</span> <span class=nc>KyuubiTrinoFrontendService</span><span class=o>(</span><span class=k>this</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>    <span class=k>case</span> <span class=n>other</span> <span class=k>=&gt;</span>
+</span></span><span class=line><span class=cl>      <span class=k>throw</span> <span class=k>new</span> <span class=nc>UnsupportedOperationException</span><span class=o>(</span>
+</span></span><span class=line><span class=cl>        <span class=s>s&#34;Frontend protocol </span><span class=si>$other</span><span class=s> is not supported yet.&#34;</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span></span></span></code></pre></div><p><code>THRIFT_BINARY</code> 是主力，也是绝大多数客户端走的路——JDBC 驱动、Beeline、Trino CLI 都走它。
+后面的 REST 和 Trino 前端在 <code>v1.12.0</code> 里还带着 <code>experimental</code> 的警告日志，
+用之前要先掂量一下稳定性。</p><h3 id=22-开会话引擎是在这一步起来的 class=headerLink><a href=#22-%e5%bc%80%e4%bc%9a%e8%af%9d%e5%bc%95%e6%93%8e%e6%98%af%e5%9c%a8%e8%bf%99%e4%b8%80%e6%ad%a5%e8%b5%b7%e6%9d%a5%e7%9a%84 class=header-mark></a>2.2 开会话：引擎是在这一步起来的</h3><p><code>OpenSession</code> 落到 <code>SessionManager.openSession</code>，最终建出一个 <code>KyuubiSessionImpl</code>。
+这个会话对象一建出来就<strong>不是空的</strong>，带着一个待运行的 <code>LaunchEngine</code> 操作：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-2 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-server/src/main/scala/org/apache/kyuubi/session/KyuubiSessionImpl.scala
+</span></span></span><span class=line><span class=cl><span class=k>override</span> <span class=k>def</span> <span class=n>open</span><span class=o>()</span><span class=k>:</span> <span class=kt>Unit</span> <span class=o>=</span> <span class=n>handleSessionException</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=n>traceMetricsOnOpen</span><span class=o>()</span>
+</span></span><span class=line><span class=cl>  <span class=n>checkSessionAccessPathURIs</span><span class=o>()</span>
+</span></span><span class=line><span class=cl>  <span class=k>super</span><span class=o>.</span><span class=n>open</span><span class=o>()</span>
+</span></span><span class=line><span class=cl>  <span class=n>sessionManager</span><span class=o>.</span><span class=n>tempFileService</span><span class=o>.</span><span class=n>addPathToExpiration</span><span class=o>(</span><span class=n>operationalLogRootDir</span><span class=o>.</span><span class=n>get</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=n>runOperation</span><span class=o>(</span><span class=n>launchEngineOp</span><span class=o>)</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p><strong>「连上来」和「引擎起来」是同一个操作的前后半段</strong>。
+引擎没起来之前，会话不算打开成功——这一点和 Spark Thrift Server 正好相反：
+后者的引擎就是它自己，前者要现拉一个进程。</p><p><code>LaunchEngine</code> 本身也是个 Operation，它调的是 <code>session.openEngineSession()</code>，
+后者才是与引擎握手的地方：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-3 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-server/src/main/scala/org/apache/kyuubi/session/KyuubiSessionImpl.scala
+</span></span></span><span class=line><span class=cl><span class=k>val</span> <span class=o>(</span><span class=n>host</span><span class=o>,</span> <span class=n>port</span><span class=o>)</span> <span class=k>=</span> <span class=n>engine</span><span class=o>.</span><span class=n>getOrCreate</span><span class=o>(</span><span class=n>discoveryClient</span><span class=o>,</span> <span class=n>extraEngineLog</span><span class=o>)</span>
+</span></span><span class=line><span class=cl><span class=n>engineClient</span> <span class=k>=</span>
+</span></span><span class=line><span class=cl>  <span class=nc>KyuubiSyncThriftClient</span><span class=o>.</span><span class=n>createClient</span><span class=o>(</span><span class=n>user</span><span class=o>,</span> <span class=n>passwd</span><span class=o>,</span> <span class=n>host</span><span class=o>,</span> <span class=n>port</span><span class=o>,</span> <span class=n>sessionConf</span><span class=o>)</span>
+</span></span><span class=line><span class=cl><span class=nc>_engineSessionHandle</span> <span class=k>=</span>
+</span></span><span class=line><span class=cl>  <span class=n>engineClient</span><span class=o>.</span><span class=n>openSession</span><span class=o>(</span><span class=n>protocol</span><span class=o>,</span> <span class=n>user</span><span class=o>,</span> <span class=n>passwd</span><span class=o>,</span> <span class=n>openEngineSessionConf</span><span class=o>)</span>
+</span></span><span class=line><span class=cl><span class=nc>_client</span> <span class=k>=</span> <span class=n>engineClient</span></span></span></code></pre></div><p>注意这里有<strong>两层会话</strong>：客户端到 Kyuubi Server 一层，Kyuubi Server 到引擎又一层。
+外层会话的身份、配置、租户信息，要在这一步翻译成内层会话的入参。</p><h3 id=23-交语句先看是不是服务端自己能干的 class=headerLink><a href=#23-%e4%ba%a4%e8%af%ad%e5%8f%a5%e5%85%88%e7%9c%8b%e6%98%af%e4%b8%8d%e6%98%af%e6%9c%8d%e5%8a%a1%e7%ab%af%e8%87%aa%e5%b7%b1%e8%83%bd%e5%b9%b2%e7%9a%84 class=header-mark></a>2.3 交语句：先看是不是服务端自己能干的</h3><p><code>ExecuteStatement</code> 最终落到会话上。<code>KyuubiSessionImpl</code> 对它做了一次改写：
+先把 SQL 解析成一个语法树，判断这条语句是不是 <code>SET</code>、<code>ADD JAR</code> 这类<strong>根本不需要引擎</strong>的命令。</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-4 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-server/src/main/scala/org/apache/kyuubi/session/KyuubiSessionImpl.scala
+</span></span></span><span class=line><span class=cl><span class=k>override</span> <span class=k>def</span> <span class=n>executeStatement</span><span class=o>(</span>
+</span></span><span class=line><span class=cl>    <span class=n>statement</span><span class=k>:</span> <span class=kt>String</span><span class=o>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>confOverlay</span><span class=k>:</span> <span class=kt>Map</span><span class=o>[</span><span class=kt>String</span>, <span class=kt>String</span><span class=o>],</span>
+</span></span><span class=line><span class=cl>    <span class=n>runAsync</span><span class=k>:</span> <span class=kt>Boolean</span><span class=o>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>queryTimeout</span><span class=k>:</span> <span class=kt>Long</span><span class=o>)</span><span class=k>:</span> <span class=kt>OperationHandle</span> <span class=o>=</span> <span class=n>withAcquireRelease</span><span class=o>()</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>kyuubiNode</span> <span class=k>=</span> <span class=n>parser</span><span class=o>.</span><span class=n>parsePlan</span><span class=o>(</span><span class=n>statement</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=n>kyuubiNode</span> <span class=k>match</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=k>case</span> <span class=n>command</span><span class=k>:</span> <span class=kt>RunnableCommand</span> <span class=o>=&gt;</span>
+</span></span><span class=line><span class=cl>      <span class=k>val</span> <span class=n>operation</span> <span class=k>=</span> <span class=n>sessionManager</span><span class=o>.</span><span class=n>operationManager</span><span class=o>.</span><span class=n>newExecuteOnServerOperation</span><span class=o>(</span>
+</span></span><span class=line><span class=cl>        <span class=k>this</span><span class=o>,</span> <span class=n>runAsync</span><span class=o>,</span> <span class=n>command</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>      <span class=n>runOperation</span><span class=o>(</span><span class=n>operation</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>    <span class=k>case</span> <span class=k>_</span> <span class=k>=&gt;</span> <span class=k>super</span><span class=o>.</span><span class=n>executeStatement</span><span class=o>(</span><span class=n>statement</span><span class=o>,</span> <span class=n>confOverlay</span><span class=o>,</span> <span class=n>runAsync</span><span class=o>,</span> <span class=n>queryTimeout</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>命中 <code>RunnableCommand</code> 的走 <code>ExecutedCommandExec</code>，在 Kyuubi Server 进程内执行完就返回，
+根本不用惊动引擎。没命中的才走通用路径，交给 <code>OperationManager</code> 建 Operation：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-5 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-common/src/main/scala/org/apache/kyuubi/session/AbstractSession.scala
+</span></span></span><span class=line><span class=cl><span class=k>override</span> <span class=k>def</span> <span class=n>executeStatement</span><span class=o>(</span>
+</span></span><span class=line><span class=cl>    <span class=n>statement</span><span class=k>:</span> <span class=kt>String</span><span class=o>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>confOverlay</span><span class=k>:</span> <span class=kt>Map</span><span class=o>[</span><span class=kt>String</span>, <span class=kt>String</span><span class=o>],</span>
+</span></span><span class=line><span class=cl>    <span class=n>runAsync</span><span class=k>:</span> <span class=kt>Boolean</span><span class=o>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>queryTimeout</span><span class=k>:</span> <span class=kt>Long</span><span class=o>)</span><span class=k>:</span> <span class=kt>OperationHandle</span> <span class=o>=</span> <span class=n>withAcquireRelease</span><span class=o>()</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>operation</span> <span class=k>=</span> <span class=n>sessionManager</span><span class=o>.</span><span class=n>operationManager</span>
+</span></span><span class=line><span class=cl>    <span class=o>.</span><span class=n>newExecuteStatementOperation</span><span class=o>(</span><span class=k>this</span><span class=o>,</span> <span class=n>statement</span><span class=o>,</span> <span class=n>confOverlay</span><span class=o>,</span> <span class=n>runAsync</span><span class=o>,</span> <span class=n>queryTimeout</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=n>runOperation</span><span class=o>(</span><span class=n>operation</span><span class=o>)</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p><code>runAsync</code> 是 HiveServer2 协议自带的参数：异步执行时服务端立刻返回 OperationHandle，
+客户端自己轮询状态；同步执行时服务端阻塞到出结果。</p><h3 id=24-跑与等一个-operation-的后台线程 class=headerLink><a href=#24-%e8%b7%91%e4%b8%8e%e7%ad%89%e4%b8%80%e4%b8%aa-operation-%e7%9a%84%e5%90%8e%e5%8f%b0%e7%ba%bf%e7%a8%8b class=header-mark></a>2.4 跑与等：一个 Operation 的后台线程</h3><p><code>ExecuteStatement.runInternal</code> 先把语句交给引擎，<strong>再起一个后台线程轮询状态</strong>：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-6 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-server/src/main/scala/org/apache/kyuubi/operation/ExecuteStatement.scala
+</span></span></span><span class=line><span class=cl><span class=k>private</span> <span class=k>def</span> <span class=n>executeStatement</span><span class=o>()</span><span class=k>:</span> <span class=kt>Unit</span> <span class=o>=</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=nc>_remoteOpHandle</span> <span class=k>=</span>
+</span></span><span class=line><span class=cl>    <span class=n>client</span><span class=o>.</span><span class=n>executeStatement</span><span class=o>(</span><span class=n>statement</span><span class=o>,</span> <span class=n>confOverlay</span> <span class=o>++</span> <span class=n>operationHandleConf</span><span class=o>,</span> <span class=kc>true</span><span class=o>,</span> <span class=n>queryTimeout</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=n>setHasResultSet</span><span class=o>(</span><span class=nc>_remoteOpHandle</span><span class=o>.</span><span class=n>isHasResultSet</span><span class=o>)</span>
+</span></span><span class=line><span class=cl><span class=o>}</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=k>override</span> <span class=k>protected</span> <span class=k>def</span> <span class=n>runInternal</span><span class=o>()</span><span class=k>:</span> <span class=kt>Unit</span> <span class=o>=</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>if</span> <span class=o>(</span><span class=n>isTimeoutMonitorEnabled</span><span class=o>)</span> <span class=n>addTimeoutMonitor</span><span class=o>(</span><span class=n>queryTimeout</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=n>executeStatement</span><span class=o>()</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>asyncOperation</span><span class=k>:</span> <span class=kt>Runnable</span> <span class=o>=</span> <span class=o>()</span> <span class=k>=&gt;</span> <span class=n>waitStatementComplete</span><span class=o>()</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>opHandle</span> <span class=k>=</span> <span class=n>sessionManager</span><span class=o>.</span><span class=n>submitBackgroundOperation</span><span class=o>(</span><span class=n>asyncOperation</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=n>setBackgroundHandle</span><span class=o>(</span><span class=n>opHandle</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=k>if</span> <span class=o>(!</span><span class=n>shouldRunAsync</span><span class=o>)</span> <span class=n>getBackgroundHandle</span><span class=o>.</span><span class=n>get</span><span class=o>()</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>这里有个容易看错的地方：<code>client</code> 是 <code>KyuubiSyncThriftClient</code>，名字里的 Sync 指的是
+<strong>RPC 调用本身同步返回</strong>，不是指 SQL 同步执行完。传进去的第三个参数 <code>true</code> 才是
+「引擎侧异步执行」的开关。所以真实节奏是：<strong>RPC 同步返回句柄，SQL 在引擎里异步跑，
+Kyuubi Server 用后台线程轮询</strong>。轮询的循环体在 <code>waitStatementComplete</code> 里，
+按引擎返回的状态推进自己的状态机。</p><h3 id=25-取结果与收尾 class=headerLink><a href=#25-%e5%8f%96%e7%bb%93%e6%9e%9c%e4%b8%8e%e6%94%b6%e5%b0%be class=header-mark></a>2.5 取结果与收尾</h3><p><code>FetchResults</code> 从引擎拉数据，<code>CloseOperation</code> 释放这次执行占用的资源，
+<code>CloseSession</code> 关掉会话——顺带把这次会话复用的引擎引用也还回去。
+这一段没有额外的抽象层，Operation 的生命周期就是这四个动作的序列。</p><h2 id=三引擎侧其实也是一个-kyuubi-server class=headerLink><a href=#%e4%b8%89%e5%bc%95%e6%93%8e%e4%be%a7%e5%85%b6%e5%ae%9e%e4%b9%9f%e6%98%af%e4%b8%80%e4%b8%aa-kyuubi-server class=header-mark></a>三、引擎侧其实也是一个 Kyuubi Server</h2><p>前面反复出现的那句「Kyuubi Server 是引擎的 Thrift 客户端」，在这里展开：
+这一层决定了 Kyuubi 能不能换引擎而不动客户端。</p><p>看 Spark 引擎的实现，抽象和 Kyuubi Server 侧几乎一模一样：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-7 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// externals/kyuubi-spark-sql-engine/.../spark/SparkSQLEngine.scala
+</span></span></span><span class=line><span class=cl><span class=k>case</span> <span class=k>class</span> <span class=nc>SparkSQLEngine</span><span class=o>(</span><span class=n>spark</span><span class=k>:</span> <span class=kt>SparkSession</span><span class=o>)</span> <span class=k>extends</span> <span class=nc>Serverable</span><span class=o>(</span><span class=s>&#34;SparkSQLEngine&#34;</span><span class=o>)</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>override</span> <span class=k>val</span> <span class=n>backendService</span> <span class=k>=</span> <span class=k>new</span> <span class=nc>SparkSQLBackendService</span><span class=o>(</span><span class=n>spark</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=k>override</span> <span class=k>val</span> <span class=n>frontendServices</span> <span class=k>=</span> <span class=nc>Seq</span><span class=o>(</span><span class=k>new</span> <span class=nc>SparkTBinaryFrontendService</span><span class=o>(</span><span class=k>this</span><span class=o>))</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>同一个 <code>Serverable</code> 基类，同样的 <code>frontendServices</code> + <code>backendService</code> 结构，
+只是把后端从通用的 <code>KyuubiBackendService</code> 换成了 <code>SparkSQLBackendService(spark)</code>。
+Trino 引擎、JDBC 引擎、Hive 引擎都是这个套路，各自提供一个 <code>TBinaryFrontendService</code> 实现。</p><p>引擎进程是怎么起来的，以 Spark 为例：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-8 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-server/src/main/scala/org/apache/kyuubi/engine/spark/SparkProcessBuilder.scala
+</span></span></span><span class=line><span class=cl><span class=k>class</span> <span class=nc>SparkProcessBuilder</span><span class=o>(...)</span> <span class=k>extends</span> <span class=nc>ProcBuilder</span><span class=o>(...)</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>override</span> <span class=k>def</span> <span class=n>mainClass</span><span class=k>:</span> <span class=kt>String</span> <span class=o>=</span> <span class=s>&#34;org.apache.kyuubi.engine.spark.SparkSQLEngine&#34;</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p><code>EngineRef.create</code> 按 <code>EngineType</code> 选不同的 <code>ProcBuilder</code>，Spark 这一支最终拼出一条
+<code>spark-submit</code> 命令，把 <code>SparkSQLEngine</code> 作为主类拉起来。</p><p><strong>引擎跑在 Spark driver 的 JVM 里，SparkSQLEngine 在这个 JVM 内起一个 Thrift 前端服务，
+Kyuubi Server 作为 Thrift 客户端连进去。</strong></p><p>这个设计的收益很直接：引擎侧暴露的是标准 Thrift 接口，
+所以前端（BI 工具、JDBC 驱动）完全不需要知道底下跑的是 Spark、Flink 还是 Trino。
+换一个引擎，换的是 Kyuubi Server 内部的 <code>EngineRef</code> 分支，不是客户端。</p><h3 id=31-两种形态引擎自己算还是引擎只转发 class=headerLink><a href=#31-%e4%b8%a4%e7%a7%8d%e5%bd%a2%e6%80%81%e5%bc%95%e6%93%8e%e8%87%aa%e5%b7%b1%e7%ae%97%e8%bf%98%e6%98%af%e5%bc%95%e6%93%8e%e5%8f%aa%e8%bd%ac%e5%8f%91 class=header-mark></a>3.1 两种形态：引擎自己算，还是引擎只转发</h3><p>六种引擎在「谁真正执行 SQL」这件事上分成两类。</p><p><strong>自包含型</strong>：引擎进程本身就是计算引擎的 driver，SQL 在这个进程里被解析、编译、提交。
+Spark、Flink、Hive 属于这一类。</p><p><strong>转发型</strong>：引擎进程只是一个客户端替身，把语句转成另一种协议发出去，真正的计算在别处。
+Trino 和 JDBC 属于这一类。</p><p>Spark 是自包含型里最典型的一个——引擎进程就是 driver，Thrift 前端和 driver 是同一个 JVM：</p><pre class=mermaid>flowchart TB
+    KS["Kyuubi Server<br>Thrift 客户端"]
+    subgraph SP["引擎进程（spark-submit 拉起）= Spark Driver JVM"]
+        TF["SparkTBinaryFrontendService<br>Thrift 服务"]
+        SS["SparkSession<br>Catalyst / DAGScheduler"]
+        TF --> SS
+    end
+    KS -->|"Thrift Binary<br>OpenSession / ExecuteStatement"| TF
+    SS -->|"Task"| EX["Executor 进程 × N"]
+</pre><p>图里要看出的是两件事：Kyuubi Server 连的是 Thrift 接口，不是 Spark 的内部 API；
+而这个接口就住在 driver JVM 里，和 DAGScheduler 是同一个进程的邻居。</p><p>启动命令由 <code>SparkProcessBuilder</code> 拼出来：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">bash</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-9 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=nv>$SPARK_HOME</span>/bin/spark-submit --class org.apache.kyuubi.engine.spark.SparkSQLEngine &lt;conf...&gt; &lt;kyuubi-spark-sql-engine.jar&gt;</span></span></code></pre></div><p><code>SparkSQLEngine.main</code> 里自己建 <code>SparkSession</code>（<code>SparkSession.builder.config(...).getOrCreate</code>），
+所以「引擎」和「driver」不是两个角色，是同一个进程的两种身份。</p><h3 id=32-flink同一种协议两种启动方式 class=headerLink><a href=#32-flink%e5%90%8c%e4%b8%80%e7%a7%8d%e5%8d%8f%e8%ae%ae%e4%b8%a4%e7%a7%8d%e5%90%af%e5%8a%a8%e6%96%b9%e5%bc%8f class=header-mark></a>3.2 Flink：同一种协议，两种启动方式</h3><p>Flink 引擎的实现结构和 Spark 一样（<code>FlinkSQLEngine</code> 同样是 <code>Serverable</code>），差别在怎么被拉起来：</p><pre class=mermaid>flowchart TB
+    KS["Kyuubi Server"] -->|"Thrift"| FE["FlinkSQLEngine<br>FlinkTBinaryFrontendService"]
+    FE --> TE["TableEnvironment<br>Flink SQL 解析 / 优化"]
+    TE -->|"模式一：flink run-application"| YARN["YARN 上的 Flink 作业<br>JobManager / TaskManager"]
+    TE -->|"模式二：本地 java 进程 + FLINK_CONF_DIR"| CL["已有的 Flink 集群<br>Flink Client 连过去"]
+</pre><p><code>FlinkProcessBuilder</code> 按 <code>flink.execution.target</code> 分叉：<code>yarn-application</code> 时拼 <code>flink run-application</code>，
+把引擎当成一个 Flink 作业提交；其它情况拼一条普通 <code>java -cp</code> 命令，classpath 里塞进 Flink 的
+<code>opt/flink-sql-client-*.jar</code>、<code>lib/*</code> 和 <code>FLINK_CONF_DIR</code>，由引擎自己当 Flink 客户端去连集群。</p><h3 id=33-trino引擎是-trino-的客户端 class=headerLink><a href=#33-trino%e5%bc%95%e6%93%8e%e6%98%af-trino-%e7%9a%84%e5%ae%a2%e6%88%b7%e7%ab%af class=header-mark></a>3.3 Trino：引擎是 Trino 的客户端</h3><p>Trino 这条支容易被误解。<code>TrinoSqlEngine</code> 也是一个 <code>Serverable</code>，
+Thrift 前端照样对外暴露，但它<strong>不跑 Trino 集群</strong>：</p><pre class=mermaid>flowchart LR
+    KS["Kyuubi Server<br>Thrift 客户端"] -->|"Thrift Binary"| TE["TrinoSqlEngine<br>普通 Java 进程"]
+    TE -->|"Trino 客户端协议<br>io.trino.client.StatementClient"| CO["远端 Trino Coordinator"]
+    CO --> W["Trino Workers"]
+</pre><p>引擎启动时必须配 <code>kyuubi.engine.trino.connection.url</code> 和 <code>.catalog</code>（<code>TrinoProcessBuilder</code> 里是 <code>require</code>），
+执行语句时用 Trino 自己的客户端库 <code>io.trino.client.StatementClient</code> 去连这个 URL。</p><p>所以 Kyuubi 在 Trino 这条链路上是<strong>协议转换器加权限边界</strong>，不是计算引擎的替代品：
+BI 工具连 Kyuubi，Kyuubi 连 Trino，Trino 集群照旧由它自己的 coordinator 调度。</p><h3 id=34-hivejdbcdata-agent三个轻量引擎 class=headerLink><a href=#34-hivejdbcdata-agent%e4%b8%89%e4%b8%aa%e8%bd%bb%e9%87%8f%e5%bc%95%e6%93%8e class=header-mark></a>3.4 Hive、JDBC、Data Agent：三个轻量引擎</h3><pre class=mermaid>flowchart TB
+    KS["Kyuubi Server"] -->|"Thrift"| HE["HiveSQLEngine<br>java -cp + $HIVE_HOME/lib/*"]
+    KS -->|"Thrift"| JE["JdbcSQLEngine<br>java -cp + JDBC 驱动"]
+    JE -->|"JDBC"| DB[("外部数据库")]
+    KS -->|"Thrift"| DA["DataAgentEngine"]
+    DA -->|"jdbc:kyuubi:// 回连"| KS
+</pre><ul><li><strong>Hive</strong>：<code>java -cp</code> 拉起 <code>HiveSQLEngine</code>，classpath 里带 Hive 的 lib 和 <code>HIVE_CONF_DIR</code>，
+行为对齐 HiveServer2。Kyuubi 早期就是拿它来兼容老客户端的。</li><li><strong>JDBC</strong>：<code>JdbcSQLEngine</code> 不解析 SQL 计划，语句直接转成 JDBC 调用发给
+<code>kyuubi.engine.jdbc.connection.url</code> 指向的数据库，MySQL、PostgreSQL 都能挂。</li><li><strong>Data Agent</strong>：<code>v1.12.0</code> 新增的引擎，面向 LLM 的工具调用而不是人写的 SQL。
+它是唯一<strong>反向</strong>依赖 Kyuubi Server 的引擎——引擎要连回 Kyuubi 才能拿到会话上下文，
+地址由 <code>EngineRef.deriveDataAgentJdbcUrl</code> 拼成 <code>jdbc:kyuubi://&lt;host>:&lt;port>/default</code>。</li></ul><h3 id=35-引擎和-kyuubi-的三段关系 class=headerLink><a href=#35-%e5%bc%95%e6%93%8e%e5%92%8c-kyuubi-%e7%9a%84%e4%b8%89%e6%ae%b5%e5%85%b3%e7%b3%bb class=header-mark></a>3.5 引擎和 Kyuubi 的三段关系</h3><p>把上面的图收成一张表，六种引擎对 Kyuubi 的关系就清楚了：</p><div class=table-wrapper><table><thead><tr><th>引擎</th><th>进程怎么起</th><th>Kyuubi Server → 引擎</th><th>引擎 → 真正执行者</th></tr></thead><tbody><tr><td><code>SPARK_SQL</code></td><td><code>spark-submit --class</code></td><td>Thrift Binary</td><td>引擎进程内的 SparkSession，也就是 driver</td></tr><tr><td><code>FLINK_SQL</code></td><td><code>flink run-application</code> 或 <code>java -cp</code></td><td>Thrift Binary</td><td>Flink 作业，或已有的 Flink 集群</td></tr><tr><td><code>TRINO</code></td><td><code>java -cp</code></td><td>Thrift Binary</td><td>远端 Trino Coordinator（Trino 客户端协议）</td></tr><tr><td><code>HIVE_SQL</code></td><td><code>java -cp</code></td><td>Thrift Binary</td><td>引擎进程内的 Hive 运行时</td></tr><tr><td><code>JDBC</code></td><td><code>java -cp</code></td><td>Thrift Binary</td><td>外部数据库（JDBC）</td></tr><tr><td><code>DATA_AGENT</code></td><td><code>java -cp</code></td><td>Thrift Binary</td><td>反向回连 Kyuubi Server</td></tr></tbody></table></div><p><strong>中间那列是所有引擎都一样的一列</strong>：Kyuubi Server 连引擎永远是 Thrift Binary，
+<code>KyuubiSyncThriftClient.createClient(user, passwd, host, port, sessionConf)</code> 建连接，
+之后 <code>openSession</code>、<code>executeStatement</code> 走的是和客户端连 Kyuubi Server 时同一套 Thrift IDL。
+变的只有最后一列——引擎往哪儿转发。</p><h3 id=36-远端引擎引擎不一定在本机 class=headerLink><a href=#36-%e8%bf%9c%e7%ab%af%e5%bc%95%e6%93%8e%e5%bc%95%e6%93%8e%e4%b8%8d%e4%b8%80%e5%ae%9a%e5%9c%a8%e6%9c%ac%e6%9c%ba class=header-mark></a>3.6 远端引擎：引擎不一定在本机</h3><p>「远端」在这套架构里指三件不同的事，容易混。</p><p><strong>一、计算远端。</strong> 引擎进程和计算不在一处。Spark 引擎由 <code>spark-submit</code> 拉起，
+但 Task 跑在 YARN 或 K8s 的 Executor 上；引擎进程本身也可能落在 K8s Pod 里——
+<code>SparkProcessBuilder.completeMasterUrl</code> 会检测 <code>KUBERNETES_SERVICE_HOST</code>，
+自动把 <code>spark.master</code> 补成 <code>k8s://https://...</code>。</p><p><strong>二、引擎主机远端。</strong> 引擎跑在另一台机器上，接到会话的 Kyuubi Server 只是转发方。
+这在引擎共享（<code>SERVER</code> / <code>GROUP</code> / <code>USER</code> 三档 ShareLevel）下必然发生：
+先创建引擎的那台 Kyuubi Server 拉起进程，引擎把地址注册进 ZooKeeper 的 engineSpace，
+别的 Kyuubi Server 按同一个 engineSpace 取地址再连过去。<code>SERVER_LOCAL</code> 这一档
+就是专门把引擎摁在本机的。</p><pre class=mermaid>flowchart TB
+    KS1["Kyuubi Server A"] -->|"Thrift 客户端"| ENG["引擎进程<br>SparkSQLEngine"]
+    KS2["Kyuubi Server B"] -->|"Thrift 客户端"| ENG
+    ENG -->|"注册 host:port"| ZK[("ZooKeeper<br>engineSpace")]
+    KS1 -.->|"按 engineSpace 取地址"| ZK
+    KS2 -.->|"按 engineSpace 取地址"| ZK
+    ENG -.->|"Task"| CL["YARN / K8s"]
+</pre><p>engineSpace 的路径规则写在 <code>EngineRef</code> 里：
+<code>{serverSpace}_{version}_{shareLevel}_{engineType}/{routingUser}/{subdomain}</code>。
+Kyuubi Server 拿到地址后连引擎；如果引擎进程还没就绪，连接会拿到 <code>Connection refused</code>，
+<code>KyuubiSessionImpl.openEngineSession</code> 按 <code>kyuubi.engine.open.max.attempts</code> 重试。</p><p><strong>三、目标集群远端。</strong> Trino 和 JDBC 引擎指向的是本来就存在的集群（Trino Coordinator、MySQL），
+Kyuubi 只做中间人。</p><p>最后一点值得单独强调：<strong>Kyuubi 不会复用已经跑着的 Spark Thrift Server</strong>。
+<code>v1.12.0</code> 的六种 <code>EngineType</code> 全都要 Kyuubi 自己拉一个引擎进程，
+想复用算力只能靠引擎共享（ShareLevel），而不是接一个现成的 Thrift Server。</p><h2 id=四operation-的状态机 class=headerLink><a href=#%e5%9b%9boperation-%e7%9a%84%e7%8a%b6%e6%80%81%e6%9c%ba class=header-mark></a>四、Operation 的状态机</h2><p>Operation 是一台状态机，状态定义集中在 <code>OperationState</code>：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-10 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-common/src/main/scala/org/apache/kyuubi/operation/OperationState.scala
+</span></span></span><span class=line><span class=cl><span class=k>object</span> <span class=nc>OperationState</span> <span class=k>extends</span> <span class=nc>Enumeration</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>type</span> <span class=kt>OperationState</span> <span class=o>=</span> <span class=nc>Value</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=nc>INITIALIZED</span><span class=o>,</span> <span class=nc>PENDING</span><span class=o>,</span> <span class=nc>RUNNING</span><span class=o>,</span> <span class=nc>COMPILED</span><span class=o>,</span> <span class=nc>FINISHED</span><span class=o>,</span>
+</span></span><span class=line><span class=cl>    <span class=nc>TIMEOUT</span><span class=o>,</span> <span class=nc>CANCELED</span><span class=o>,</span> <span class=nc>CLOSED</span><span class=o>,</span> <span class=nc>ERROR</span><span class=o>,</span> <span class=nc>UNKNOWN</span> <span class=k>=</span> <span class=nc>Value</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>terminalStates</span><span class=k>:</span> <span class=kt>Seq</span><span class=o>[</span><span class=kt>OperationState</span><span class=o>]</span> <span class=k>=</span>
+</span></span><span class=line><span class=cl>    <span class=nc>Seq</span><span class=o>(</span><span class=nc>FINISHED</span><span class=o>,</span> <span class=nc>TIMEOUT</span><span class=o>,</span> <span class=nc>CANCELED</span><span class=o>,</span> <span class=nc>CLOSED</span><span class=o>,</span> <span class=nc>ERROR</span><span class=o>)</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>十个状态里，<code>COMPILED</code> 值得单独说一句：它表示语句已经编译成可执行计划、
+但还没开始跑。像 Spark 里的 <code>COMPILE</code> 阶段、Trino 里的分析阶段，都落在这个状态上。
+分开之后，慢查询的耗时可以拆开看——这段时间花在了计划还是执行上，
+排查性能问题时用得上。</p><p>状态转换不是随便跳的，<code>validateTransition</code> 把非法转换直接挡掉：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-11 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>def</span> <span class=n>validateTransition</span><span class=o>(</span><span class=n>oldState</span><span class=k>:</span> <span class=kt>OperationState</span><span class=o>,</span> <span class=n>newState</span><span class=k>:</span> <span class=kt>OperationState</span><span class=o>)</span><span class=k>:</span> <span class=kt>Unit</span> <span class=o>=</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=n>oldState</span> <span class=k>match</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=k>case</span> <span class=nc>INITIALIZED</span> <span class=k>if</span> <span class=nc>Set</span><span class=o>(</span><span class=nc>PENDING</span><span class=o>,</span> <span class=nc>RUNNING</span><span class=o>,</span> <span class=nc>TIMEOUT</span><span class=o>,</span> <span class=nc>CANCELED</span><span class=o>,</span> <span class=nc>CLOSED</span><span class=o>).</span><span class=n>contains</span><span class=o>(</span><span class=n>newState</span><span class=o>)</span> <span class=k>=&gt;</span>
+</span></span><span class=line><span class=cl>    <span class=k>case</span> <span class=nc>PENDING</span> <span class=k>if</span> <span class=nc>Set</span><span class=o>(</span><span class=nc>RUNNING</span><span class=o>,</span> <span class=nc>COMPILED</span><span class=o>,</span> <span class=nc>FINISHED</span><span class=o>,</span> <span class=nc>TIMEOUT</span><span class=o>,</span> <span class=nc>CANCELED</span><span class=o>,</span> <span class=nc>CLOSED</span><span class=o>,</span> <span class=nc>ERROR</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>        <span class=o>.</span><span class=n>contains</span><span class=o>(</span><span class=n>newState</span><span class=o>)</span> <span class=k>=&gt;</span>
+</span></span><span class=line><span class=cl>    <span class=k>case</span> <span class=nc>RUNNING</span> <span class=k>if</span> <span class=nc>Set</span><span class=o>(</span><span class=nc>COMPILED</span><span class=o>,</span> <span class=nc>FINISHED</span><span class=o>,</span> <span class=nc>TIMEOUT</span><span class=o>,</span> <span class=nc>CANCELED</span><span class=o>,</span> <span class=nc>CLOSED</span><span class=o>,</span> <span class=nc>ERROR</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>        <span class=o>.</span><span class=n>contains</span><span class=o>(</span><span class=n>newState</span><span class=o>)</span> <span class=k>=&gt;</span>
+</span></span><span class=line><span class=cl>    <span class=k>case</span> <span class=nc>FINISHED</span> <span class=o>|</span> <span class=nc>CANCELED</span> <span class=o>|</span> <span class=nc>TIMEOUT</span> <span class=o>|</span> <span class=nc>ERROR</span> <span class=k>if</span> <span class=nc>CLOSED</span><span class=o>.</span><span class=n>equals</span><span class=o>(</span><span class=n>newState</span><span class=o>)</span> <span class=k>=&gt;</span>
+</span></span><span class=line><span class=cl>    <span class=k>case</span> <span class=k>_</span> <span class=k>=&gt;</span> <span class=k>throw</span> <span class=nc>KyuubiSQLException</span><span class=o>(</span>
+</span></span><span class=line><span class=cl>        <span class=s>s&#34;Illegal Operation state transition from </span><span class=si>$oldState</span><span class=s> to </span><span class=si>$newState</span><span class=s>&#34;</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>从这段代码能读出两条协议级的约束：</p><ul><li>终态（<code>FINISHED</code>/<code>CANCELED</code>/<code>TIMEOUT</code>/<code>ERROR</code>）之后只能再走一步到 <code>CLOSED</code>，
+也就是「结果已经收干净了」；</li><li><code>INITIALIZED</code> 不能直接跳到 <code>FINISHED</code> 或 <code>ERROR</code>，必须先经过 <code>PENDING</code> 或 <code>RUNNING</code>。
+这条约束挡住了「操作还没开始就被判失败」的时序错误。</li></ul><p><code>ExecuteStatement</code> 里的状态推进就是照着这个状态机走的：
+引擎返回 <code>RUNNING_STATE</code> 就继续轮询，返回 <code>FINISHED_STATE</code> 就置 <code>FINISHED</code>，
+返回 <code>ERROR_STATE</code> 就抛 <code>KyuubiSQLException</code>。</p><h2 id=五引擎共享五档-sharelevel class=headerLink><a href=#%e4%ba%94%e5%bc%95%e6%93%8e%e5%85%b1%e4%ba%ab%e4%ba%94%e6%a1%a3-sharelevel class=header-mark></a>五、引擎共享：五档 ShareLevel</h2><p>引擎怎么共享，由 <code>ShareLevel</code> 给出，一共五档，定义在 <code>kyuubi-common</code> 的 <code>ShareLevel</code> 里：</p><div class=table-wrapper><table><thead><tr><th>共享级别</th><th>共享范围</th></tr></thead><tbody><tr><td><code>CONNECTION</code></td><td>一个 Session 一个引擎，用完即毁</td></tr><tr><td><code>USER</code></td><td>同一用户的所有 Session 共享一个引擎</td></tr><tr><td><code>GROUP</code></td><td>同一用户主组的所有 Session 共享一个引擎</td></tr><tr><td><code>SERVER_LOCAL</code></td><td>同一 Kyuubi Server 实例内的所有 Session 共享一个引擎</td></tr><tr><td><code>SERVER</code></td><td>跨多个 Kyuubi Server 实例共享一个引擎</td></tr></tbody></table></div><p>共享这件事有个前提：<strong>会话必须被路由到正确的引擎上去</strong>。
+<code>EngineRef</code> 里的 <code>routingUser</code> 就是干这个的——共享级别是 <code>USER</code> 时用会话用户，
+是 <code>GROUP</code> 时用用户的主组，是 <code>SERVER</code>/<code>SERVER_LOCAL</code> 时用发起请求的 Kyuubi Server 进程用户。
+引擎在服务发现里按这个路由键注册，会话按同一个键查找，两边对得上才复用得上。</p><p>这五档的实现细节（引擎池、进程标签、共享引擎的过期与回收）单独展开一篇。</p><h2 id=源码坐标 class=headerLink><a href=#%e6%ba%90%e7%a0%81%e5%9d%90%e6%a0%87 class=header-mark></a>源码坐标</h2><p>最后把这一篇提到的类集中列一遍，方便按图索骥。
+路径相对 Kyuubi 仓库根目录，版本 <code>v1.12.0</code>。</p><div class=table-wrapper><table><thead><tr><th>角色</th><th>关键类</th><th>路径</th></tr></thead><tbody><tr><td>服务入口</td><td><code>KyuubiServer</code></td><td><code>kyuubi-server/src/main/scala/org/apache/kyuubi/server/KyuubiServer.scala</code></td></tr><tr><td>协议层</td><td><code>TFrontendService</code></td><td><code>kyuubi-common/src/main/scala/org/apache/kyuubi/service/TFrontendService.scala</code></td></tr><tr><td>会话层</td><td><code>KyuubiSessionManager</code>、<code>KyuubiSessionImpl</code></td><td><code>kyuubi-server/src/main/scala/org/apache/kyuubi/session/</code></td></tr><tr><td>操作层</td><td><code>KyuubiOperationManager</code>、<code>ExecuteStatement</code></td><td><code>kyuubi-server/src/main/scala/org/apache/kyuubi/operation/</code></td></tr><tr><td>状态机</td><td><code>OperationState</code></td><td><code>kyuubi-common/src/main/scala/org/apache/kyuubi/operation/OperationState.scala</code></td></tr><tr><td>引擎层</td><td><code>EngineRef</code>、<code>ProcBuilder</code></td><td><code>kyuubi-server/src/main/scala/org/apache/kyuubi/engine/</code></td></tr><tr><td>引擎枚举</td><td><code>EngineType</code>、<code>ShareLevel</code></td><td><code>kyuubi-common/src/main/scala/org/apache/kyuubi/engine/</code></td></tr><tr><td>引擎实现</td><td><code>SparkSQLEngine</code> 等</td><td><code>externals/kyuubi-spark-sql-engine/src/main/scala/org/apache/kyuubi/engine/spark/</code></td></tr><tr><td>引擎启动</td><td><code>SparkProcessBuilder</code>、<code>FlinkProcessBuilder</code>、<code>TrinoProcessBuilder</code>、<code>HiveProcessBuilder</code>、<code>JdbcProcessBuilder</code>、<code>DataAgentProcessBuilder</code></td><td><code>kyuubi-server/src/main/scala/org/apache/kyuubi/engine/</code></td></tr><tr><td>引擎前端</td><td><code>SparkTBinaryFrontendService</code>、<code>TrinoTBinaryFrontendService</code> 等</td><td><code>externals/kyuubi-*-engine/src/main/scala/org/apache/kyuubi/engine/</code></td></tr><tr><td>引擎发现</td><td><code>DiscoveryClient</code></td><td><code>kyuubi-ha/src/main/scala/org/apache/kyuubi/ha/client/</code></td></tr><tr><td>引擎客户端</td><td><code>KyuubiSyncThriftClient</code></td><td><code>kyuubi-server/src/main/scala/org/apache/kyuubi/client/</code></td></tr></tbody></table></div><blockquote><p><strong>一句话总结</strong>：Kyuubi 把「客户端连谁」和「SQL 谁来跑」拆成两段，
+中间用 Session 和 Operation 两种抽象衔接——Kyuubi Server 只管协议和调度，
+引擎跑在独立进程里，而引擎那一侧又是一个精简版的 Kyuubi Server。</p></blockquote><p>如果只能带走三句话：</p><ol><li><strong>Kyuubi Server 自己不跑 SQL。</strong> 它是协议终结器加调度器，
+引擎是独立进程，客户端看到的永远是同一套 Thrift 接口。</li><li><strong>会话打开就意味着引擎启动。</strong> <code>openSession</code> 内部跑的是一个 <code>LaunchEngine</code> Operation，
+引擎没起来，会话就不算打开成功。</li><li><strong>引擎侧跑的是精简版的 Kyuubi Server。</strong> 同一套 frontend/backend 抽象，
+只换后端实现——这是 Kyuubi 支持多引擎而不改客户端的原因。</li></ol><h2 id=参考资料 class=headerLink><a href=#%e5%8f%82%e8%80%83%e8%b5%84%e6%96%99 class=header-mark></a>参考资料</h2><ul><li><a href=https://kyuubi.readthedocs.io/en/v1.12.0/ target=_blank rel="noopener noreferrer">Apache Kyuubi 官方文档（v1.12.0）</a></li><li><a href=https://kyuubi.readthedocs.io/en/v1.12.0/configuration/settings.html target=_blank rel="noopener noreferrer">Kyuubi 配置项手册</a></li><li><a href=https://spark.apache.org/docs/3.5.10/sql-distributed-sql-engine.html#running-the-thrift-jdbcodbc-server target=_blank rel="noopener noreferrer">Spark 官方文档：Running the Thrift JDBC/ODBC server</a></li><li>源码：<code>apache/kyuubi</code> 仓库 <code>v1.12.0</code>（commit <code>bca17a7b</code>）</li></ul></div><h2>相关内容</h2><div class=related-container><div class=related-item-container><div class=related-image><a href=/posts/2026/12/c4bb4c7d/><img src=/feature-images/distribute.webp alt="Kyuubi 把 SQL 协议层和引擎运行时拆开，中间用 Session 与 Operation 两种抽象衔接。这一篇讲四个核心角色、一次查询经过的五段链路，以及引擎侧跑的其实也是一个 Kyuubi Server。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/c4bb4c7d/>Job 是怎么来的：一个 Action 如何变成 Job</a></h2></div><div class=related-item-container><div class=related-image><a href=/posts/2026/12/d3f8a1c7/><img src=/feature-images/algorithm.webp alt="Kyuubi 把 SQL 协议层和引擎运行时拆开，中间用 Session 与 Operation 两种抽象衔接。这一篇讲四个核心角色、一次查询经过的五段链路，以及引擎侧跑的其实也是一个 Kyuubi Server。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/d3f8a1c7/>RDD 的算子：map 是怎么变成 MapPartitionsRDD 的</a></h2></div><div class=related-item-container><div class=related-image><a href=/posts/2026/12/be93470d/><img src=/feature-images/struct.webp alt="Kyuubi 把 SQL 协议层和引擎运行时拆开，中间用 Session 与 Operation 两种抽象衔接。这一篇讲四个核心角色、一次查询经过的五段链路，以及引擎侧跑的其实也是一个 Kyuubi Server。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/be93470d/>RDD 是什么：定义、能力与分类</a></h2></div><div class=related-item-container><div class=related-image><a href=/posts/2026/12/867a8e37/><img src=/feature-images/architecture.webp alt="Kyuubi 把 SQL 协议层和引擎运行时拆开，中间用 Session 与 Operation 两种抽象衔接。这一篇讲四个核心角色、一次查询经过的五段链路，以及引擎侧跑的其实也是一个 Kyuubi Server。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/867a8e37/>Kyuubi 源码分析 06：资源治理与可观测</a></h2></div><div class=related-item-container><div class=related-image><a href=/posts/2026/12/e0c9e820/><img src=/feature-images/architecture.webp alt="Kyuubi 把 SQL 协议层和引擎运行时拆开，中间用 Session 与 Operation 两种抽象衔接。这一篇讲四个核心角色、一次查询经过的五段链路，以及引擎侧跑的其实也是一个 Kyuubi Server。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/e0c9e820/>Kyuubi 源码分析 05：批处理作业的提交与状态</a></h2></div></div><div class="sponsor tw:print:hidden"><div class=sponsor-avatar></div><p class=sponsor-bio><em>如果你觉得这篇文章对你有所帮助，请我一杯咖啡吧~</em></p><div class=sponsor-custom><div style=display:flex;justify-content:center;gap:30px><div style=text-align:center><img src=/images/weixinpay.webp alt=微信支付 style=width:200px;height:auto;border-radius:8px><span style=display:block;margin-top:10px;font-size:14px;color:#666>微信支付</span></div><div style=text-align:center><img src=/images/alpay.webp alt=支付宝 style=width:200px;height:auto;border-radius:8px><span style=display:block;margin-top:10px;font-size:14px;color:#666>支付宝</span></div></div></div></div><div class=post-footer id=post-footer><div class=post-info><div class=post-info-line><div class=post-info-mod><span>更新于 2026-12-09</span></div><div class=post-info-license></div></div><div class="post-info-line tw:print:hidden!"><div class=post-info-md></div><div class=post-info-share><button title="分享到 Instapaper" data-sharer=instapaper data-url=http://www.victorchu.info/posts/2026/12/4c82619a/ data-title="Kyuubi 全景：一个多租户 SQL 网关的内部结构" data-description="Kyuubi 把 SQL 协议层和引擎运行时拆开，中间用 Session 与 Operation 两种抽象衔接。这一篇讲四个核心角色、一次查询经过的五段链路，以及引擎侧跑的其实也是一个 Kyuubi Server。"><svg class="icon" role="img" viewBox="0 0 24 24"><title>Instapaper</title><path d="M14.766 20.259c0 1.819.271 2.089 2.934 2.292V24H6.301v-1.449c2.666-.203 2.934-.473 2.934-2.292V3.708c0-1.784-.27-2.089-2.934-2.292V0h11.398v1.416c-2.662.203-2.934.506-2.934 2.292v16.551z"/></svg></button><button title="分享到 Pocket" data-sharer=pocket data-url=http://www.victorchu.info/posts/2026/12/4c82619a/><svg class="icon" viewBox="0 0 448 512"><path d="M407.6 64h-367C18.5 64 0 82.5.0 104.6v135.2C0 364.5 99.7 464 224.2 464c124 0 223.8-99.5 223.8-224.2V104.6c0-22.4-17.7-40.6-40.4-40.6zm-162 268.5c-12.4 11.8-31.4 11.1-42.4.0C89.5 223.6 88.3 227.4 88.3 209.3c0-16.9 13.8-30.7 30.7-30.7 17 0 16.1 3.8 105.2 89.3 90.6-86.9 88.6-89.3 105.5-89.3 16.9.0 30.7 13.8 30.7 30.7.0 17.8-2.9 15.7-114.8 123.2z"/></svg></button><button title="分享到 Flipboard" data-sharer=flipboard data-url=http://www.victorchu.info/posts/2026/12/4c82619a/ data-title="Kyuubi 全景：一个多租户 SQL 网关的内部结构"><svg class="icon" viewBox="0 0 448 512"><path d="M0 32v448h448V32H0zm358.4 179.2h-89.6v89.6h-89.6v89.6H89.6V121.6h268.8v89.6z"/></svg></button><button title="分享到 微博" data-sharer=weibo data-url=http://www.victorchu.info/posts/2026/12/4c82619a/ data-title="Kyuubi 全景：一个多租户 SQL 网关的内部结构" data-image=/feature-images/distribute.webp><svg class="icon" viewBox="0 0 512 512"><path d="M407 177.6c7.6-24-13.4-46.8-37.4-41.7-22 4.8-28.8-28.1-7.1-32.8 50.1-10.9 92.3 37.1 76.5 84.8-6.8 21.2-38.8 10.8-32-10.3zM214.8 446.7C108.5 446.7.0 395.3.0 310.4c0-44.3 28-95.4 76.3-143.7C176 67 279.5 65.8 249.9 161c-4 13.1 12.3 5.7 12.3 6 79.5-33.6 140.5-16.8 114 51.4-3.7 9.4 1.1 10.9 8.3 13.1 135.7 42.3 34.8 215.2-169.7 215.2zm143.7-146.3c-5.4-55.7-78.5-94-163.4-85.7-84.8 8.6-148.8 60.3-143.4 116s78.5 94 163.4 85.7c84.8-8.6 148.8-60.3 143.4-116zM347.9 35.1c-25.9 5.6-16.8 43.7 8.3 38.3 72.3-15.2 134.8 52.8 111.7 124-7.4 24.2 29.1 37 37.4 12 31.9-99.8-55.1-195.9-157.4-174.3zm-78.5 311c-17.1 38.8-66.8 60-109.1 46.3-40.8-13.1-58-53.4-40.3-89.7 17.7-35.4 63.1-55.4 103.4-45.1 42 10.8 63.1 50.2 46 88.5zm-86.3-30c-12.9-5.4-30 .3-38 12.9-8.3 12.9-4.3 28 8.6 34 13.1 6 30.8.3 39.1-12.9 8-13.1 3.7-28.3-9.7-34zm32.6-13.4c-5.1-1.7-11.4.6-14.3 5.4-2.9 5.1-1.4 10.6 3.7 12.9 5.1 2 11.7-.3 14.6-5.4 2.8-5.2 1.1-10.9-4-12.9z"/></svg></button><button title="分享到 Evernote" data-sharer=evernote data-url=http://www.victorchu.info/posts/2026/12/4c82619a/ data-title="Kyuubi 全景：一个多租户 SQL 网关的内部结构"><svg class="icon" viewBox="0 0 384 512"><path d="M120.82 132.21c1.6 22.31-17.55 21.59-21.61 21.59-68.93.0-73.64-1-83.58 3.34-.56.22-.74.0-.37-.37L123.79 46.45c.38-.37.6-.22.38.37-4.35 9.99-3.35 15.09-3.35 85.39zm79 308c-14.68-37.08 13-76.93 52.52-76.62 17.49.0 22.6 23.21 7.95 31.42-6.19 3.3-24.95 1.74-25.14 19.2-.05 17.09 19.67 25 31.2 24.89A45.64 45.64.0 00312 393.45v-.08c0-11.63-7.79-47.22-47.54-55.34-7.72-1.54-65-6.35-68.35-50.52-3.74 16.93-17.4 63.49-43.11 69.09-8.74 1.94-69.68 7.64-112.92-36.77.0.0-18.57-15.23-28.23-57.95-3.38-15.75-9.28-39.7-11.14-62 0-18 11.14-30.45 25.07-32.2 81 0 90 2.32 101-7.8 9.82-9.24 7.8-15.5 7.8-102.78 1-8.3 7.79-30.81 53.41-24.14 6 .86 31.91 4.18 37.48 30.64l64.26 11.15c20.43 3.71 70.94 7 80.6 57.94 22.66 121.09 8.91 238.46 7.8 238.46C362.15 485.53 267.06 480 267.06 480c-18.95-.23-54.25-9.4-67.27-39.83zm80.94-204.84c-1 1.92-2.2 6 .85 7 14.09 4.93 39.75 6.84 45.88 5.53 3.11-.25 3.05-4.43 2.48-6.65-3.53-21.85-40.83-26.5-49.24-5.92z"/></svg></button></div></div></div><div class=post-info-more><div class=post-tags><svg class="icon" viewBox="0 0 640 512"><path d="M497.941 225.941 286.059 14.059A48 48 0 00252.118.0H48C21.49.0.0 21.49.0 48v204.118a48 48 0 0014.059 33.941l211.882 211.882c18.744 18.745 49.136 18.746 67.882.0l204.118-204.118c18.745-18.745 18.745-49.137.0-67.882zM112 160c-26.51.0-48-21.49-48-48s21.49-48 48-48 48 21.49 48 48-21.49 48-48 48zm513.941 133.823L421.823 497.941c-18.745 18.745-49.137 18.745-67.882.0l-.36-.36L527.64 323.522c16.999-16.999 26.36-39.6 26.36-63.64s-9.362-46.641-26.36-63.64L331.397.0h48.721a48 48 0 0133.941 14.059l211.882 211.882c18.745 18.745 18.745 49.137.0 67.882z"/></svg>&nbsp;<a href=/tags/kyuubi/>Kyuubi</a>,&nbsp;<a href=/tags/big-data/>Big Data</a>,&nbsp;<a href=/tags/sql/>SQL</a></div><div class=tw:print:hidden!><span><button class="tw:text-fgColor-link-muted tw:hover:text-fgColor-link-muted-hover" onclick=window.history.back()>返回</button></span>&nbsp;|&nbsp;<span><a href=/>主页</a></span></div></div><div class="post-nav tw:print:hidden"><a href=/posts/2026/12/71be9370/ class=prev rel=prev title="Spark 作业生命周期：从 spark-submit 到 Task 执行"><svg class="icon" viewBox="0 0 256 512"><path d="M31.7 239l136-136c9.4-9.4 24.6-9.4 33.9.0l22.6 22.6c9.4 9.4 9.4 24.6.0 33.9L127.9 256l96.4 96.4c9.4 9.4 9.4 24.6.0 33.9L201.7 409c-9.4 9.4-24.6 9.4-33.9.0l-136-136c-9.5-9.4-9.5-24.6-.1-34z"/></svg>Spark 作业生命周期：从 spark-submit 到 Task 执行</a>
+<a href=/posts/2026/12/0c28a952/ class=next rel=next title="Kyuubi 源码分析 02：会话与操作的完整生命周期">Kyuubi 源码分析 02：会话与操作的完整生命周期<svg class="icon" viewBox="0 0 256 512"><path d="M224.3 273l-136 136c-9.4 9.4-24.6 9.4-33.9.0l-22.6-22.6c-9.4-9.4-9.4-24.6.0-33.9l96.4-96.4-96.4-96.4c-9.4-9.4-9.4-24.6.0-33.9L54.3 103c9.4-9.4 24.6-9.4 33.9.0l136 136c9.5 9.4 9.5 24.6.1 34z"/></svg></a></div></div><div id=comments class="tw:print:hidden! tw:pt-32 tw:pb-8"><div id=giscus></div><noscript>Please enable JavaScript to view the comments powered by <a href=https://giscus.app/>giscus</a>.</noscript></div></article></main><footer class=footer><div class=footer-container><div class=footer-line>由 <a href=https://gohugo.io/ target=_blank rel="noopener noreferrer" title="Hugo 0.171.0">Hugo</a> 强力驱动&nbsp;|&nbsp;本网站由<a href=https://pages.cloudflare.com/ rel=noopener target=_blank>Cloudflare Pages</a>提供 CDN加速/云存储服务&nbsp;|&nbsp;主题 - <a href=https://github.com/HEIGE-PCloud/DoIt target=_blank rel="noopener noreferrer" title="DoIt 1.0.2"><svg class="icon" viewBox="0 0 576 512"><path d="M402.3 344.9l32-32c5-5 13.7-1.5 13.7 5.7V464c0 26.5-21.5 48-48 48H48c-26.5.0-48-21.5-48-48V112c0-26.5 21.5-48 48-48h273.5c7.1.0 10.7 8.6 5.7 13.7l-32 32c-1.5 1.5-3.5 2.3-5.7 2.3H48v352h352V350.5c0-2.1.8-4.1 2.3-5.6zm156.6-201.8L296.3 405.7l-90.4 10c-26.2 2.9-48.5-19.2-45.6-45.6l10-90.4L432.9 17.1c22.9-22.9 59.9-22.9 82.7.0l43.2 43.2c22.9 22.9 22.9 60 .1 82.8zM460.1 174 402 115.9 216.2 301.8l-7.3 65.3 65.3-7.3L460.1 174zm64.8-79.7-43.2-43.2c-4.1-4.1-10.8-4.1-14.8.0L436 82l58.1 58.1 30.9-30.9c4-4.2 4-10.8-.1-14.9z"/></svg> DoIt</a></div><div class=footer-line><svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119.033 8 8 119.033 8 256s111.033 248 248 248 248-111.033 248-248S392.967 8 256 8zm0 448c-110.532.0-2e2-89.451-2e2-2e2.0-110.531 89.451-2e2 2e2-2e2 110.532.0 2e2 89.451 2e2 2e2.0 110.532-89.451 2e2-2e2 2e2zm107.351-101.064c-9.614 9.712-45.53 41.396-104.065 41.396-82.43.0-140.484-61.425-140.484-141.567.0-79.152 60.275-139.401 139.762-139.401 55.531.0 88.738 26.62 97.593 34.779a11.965 11.965.0 011.936 15.322l-18.155 28.113c-3.841 5.95-11.966 7.282-17.499 2.921-8.595-6.776-31.814-22.538-61.708-22.538-48.303.0-77.916 35.33-77.916 80.082.0 41.589 26.888 83.692 78.277 83.692 32.657.0 56.843-19.039 65.726-27.225 5.27-4.857 13.596-4.039 17.82 1.738l19.865 27.17a11.947 11.947.0 01-1.152 15.518z"/></svg>2016 - 2026<span class=author>&nbsp;<a href=/ target=_blank rel="noopener noreferrer">victorchutian</a></span>&nbsp;|&nbsp;<span class=license><a rel="license external nofollow noopener noreferrer" href=https://creativecommons.org/licenses/by-nc/4.0/ target=_blank>CC BY-NC 4.0</a></span><span class=icp-splitter>&nbsp;|&nbsp;</span><br class=icp-br><span class=icp><a href=https://beian.miit.gov.cn/ rel=noopener target=_blank>浙 ICP 备 18037908 号 - 1 </a></span><span class=icp-splitter>&nbsp;|&nbsp;</span><span class=icp><img src=/images/gongan.webp alt style=display:inline-block;vertical-align:middle><a href="https://beian.mps.gov.cn/#/query/webSearch?code=33010902002043" rel=noopener target=_blank>浙公网安备 33010902002043 号</a></span></div><div class=footer-line><script async src=https://busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js></script><span class=post-meta-item id=busuanzi_container_site_pv style=display:inline><span class=post-meta-item-icon><svg class="icon" viewBox="0 0 576 512"><path d="M288 144a110.94 110.94.0 00-31.24 5 55.4 55.4.0 017.24 27 56 56 0 01-56 56 55.4 55.4.0 01-27-7.24A111.71 111.71.0 10288 144zm284.52 97.4C518.29 135.59 410.93 64 288 64S57.68 135.64 3.48 241.41a32.35 32.35.0 000 29.19C57.71 376.41 165.07 448 288 448s230.32-71.64 284.52-177.41a32.35 32.35.0 000-29.19zM288 4e2c-98.65.0-189.09-55-237.93-144C98.91 167 189.34 112 288 112s189.09 55 237.93 144C477.1 345 386.66 4e2 288 4e2z"/></svg></span>
+<span class=site-pv title=总访问量><span id=busuanzi_value_site_pv></span></span></span></div><div class=footer-line></div></div></footer><div class="tw:print:hidden! tw:flex tw:flex-col tw:fixed tw:right-4 tw:bottom-4 tw:gap-2"><a href=#back-to-top id=back-to-top-button class="tw:transition-opacity tw:opacity-0 tw:block tw:bg-bgColor-secondary tw:rounded-full" style=padding:.6rem;line-height:1.3rem;font-size:1rem title=回到顶部><svg class="icon" viewBox="0 0 448 512"><path d="M34.9 289.5l-22.2-22.2c-9.4-9.4-9.4-24.6.0-33.9L207 39c9.4-9.4 24.6-9.4 33.9.0l194.3 194.3c9.4 9.4 9.4 24.6.0 33.9L413 289.4c-9.5 9.5-25 9.3-34.3-.4L264 168.6V456c0 13.3-10.7 24-24 24h-32c-13.3.0-24-10.7-24-24V168.6L69.2 289.1c-9.3 9.8-24.8 10-34.3.4z"/></svg>
+</a><button id=toc-drawer-button class="tw:block tw:bg-bgColor-secondary tw:rounded-full tw:md:hidden" style=padding:.6rem;line-height:1.3rem;font-size:1rem>
+<svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg>
+</button><a href=#comments id=view-comments class="tw:block tw:bg-bgColor-secondary tw:rounded-full" style=padding:.6rem;line-height:1.3rem;font-size:1rem title=查看评论>
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 32C114.6 32 0 125.1.0 240c0 49.6 21.4 95 57 130.7C44.5 421.1 2.7 466 2.2 466.5c-2.2 2.3-2.8 5.7-1.5 8.7S4.8 480 8 480c66.3.0 116-31.8 140.6-51.4 32.7 12.3 69 19.4 107.4 19.4 141.4.0 256-93.1 256-208S397.4 32 256 32z"/></svg></a></div><script type=module>
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+    mermaid.initialize({ startOnLoad: true, theme: (window.theme === 'dark' ? 'dark' : 'default') });
+</script><link rel=stylesheet href=/lib/katex/katex.min.91de51b2a3c53578693b4aaa70414d37.css integrity="md5-kd5RsqPFNXhpO0qqcEFNNw=="><link rel=preload as=style onload='this.onload=null,this.rel="stylesheet"' href=/lib/katex/copy-tex.min.727189e34fc67f1c2e7020d67aada5dc.css integrity="md5-cnGJ40/GfxwucCDWeq2l3A=="><noscript><link rel=stylesheet href=/lib/katex/copy-tex.min.727189e34fc67f1c2e7020d67aada5dc.css integrity="md5-cnGJ40/GfxwucCDWeq2l3A=="></noscript><script>window.config={"algoliasearch.min.js":"/lib/algoliasearch/algoliasearch-lite.umd.min.js","autocomplete.min.js":"/lib/autocomplete/autocomplete.min.js",comment:{giscus:{darkTheme:"catppuccin_frappe",dataCategory:"Announcements",dataCategoryId:"DIC_kwDORI9uYs4C15sc",dataEmitMetadata:"0",dataInputPosition:"top",dataLang:"zh-CN",dataLoading:"lazy",dataMapping:"pathname",dataReactionsEnabled:"1",dataRepo:"chutian0610/blog-comment",dataRepoId:"R_kgDORI9uYg",dataStrict:"0",lightTheme:"catppuccin_latte"}},data:{"desktop-header-typeit":"Victor's Code Journey","mobile-header-typeit":"Victor's Code Journey"},math:{delimiters:[{display:!0,left:"$$",right:"$$"},{display:!1,left:"$",right:"$"}],strict:!1},search:{algoliaAppID:"X9UOD4FSUP",algoliaIndex:"hugo",algoliaSearchKey:"fa32db1f02073025c69da8ebad0a6aa6",highlightTag:"em",maxResultLength:10,noResultsFound:"没有找到结果",snippetLength:50,type:"algolia"},sharerjs:!0,typeit:{cursorChar:null,cursorSpeed:null,data:{"desktop-header-typeit":["desktop-header-typeit"],"mobile-header-typeit":["mobile-header-typeit"]},duration:null,speed:null}}</script><script src=/lib/sharer/sharer.min.b834cfb885a9d1d9cc75ca8215372179.js integrity="md5-uDTPuIWp0dnMdcqCFTcheQ=="></script><script src=/lib/typeit/typeit.min.4297640b5eb76c2398632d6ec76a9f01.js integrity="md5-QpdkC163bCOYYy1ux2qfAQ=="></script><script src=/lib/katex/katex.min.45b33a9a36cb61ee90ff56f18e6cd422.js integrity="md5-RbM6mjbLYe6Q/1bxjmzUIg==" defer></script><script src=/lib/katex/auto-render.min.2499f8f84f6a72af275029af0206a56b.js integrity="md5-JJn4+E9qcq8nUCmvAgalaw==" defer></script><script src=/lib/katex/copy-tex.min.a0fd9fa48b9c1d387d2d59e0ddfadee1.js integrity="md5-oP2fpIucHTh9LVng3fre4Q==" defer></script><script src=/lib/katex/mhchem.min.0dafd1efdb3e2ee74d40d34ad711e1c3.js integrity="md5-Da/R79s+LudNQNNK1xHhww==" defer></script><script src=/js/katex.min.fe553ffa3b198412a148ec69e7a0879f.js integrity="md5-/lU/+jsZhBKhSOxp56CHnw==" defer></script><script src=/js/theme.min.e5b0e30da2a9e7865d1031d0694f0720.js integrity="md5-5bDjDaKp54ZdEDHQaU8HIA==" defer></script><script src=/js/giscus.min.0a8d3dd523c6e5ceba801eb2d1638101.js integrity="md5-Co091SPG5c66gB6y0WOBAQ==" defer></script><script type=speculationrules>
+  {
+    "prerender": [
+      {
+        "where": { "href_matches": "/*" },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+</script></body></html>
