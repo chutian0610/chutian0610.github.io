@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="748" height="246" viewBox="0 0 748 246" role="img">
+<rect x="0" y="0" width="748" height="246" fill="#ffffff"/>
+<text x="14" y="26" font-family="Helvetica,Arial,sans-serif" font-size="16" fill="#495057" text-anchor="start" font-weight="normal">blocks -> interleaved codeword stream</text>
+<text x="44.0" y="42" font-family="Helvetica,Arial,sans-serif" font-size="14" fill="#495057" text-anchor="middle" font-weight="normal">Block 1</text>
+<rect x="16" y="52" width="56" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="44.0" y="69" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#3b1a78" text-anchor="middle" font-weight="normal">D1</text>
+<rect x="16" y="82" width="56" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="44.0" y="99" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#3b1a78" text-anchor="middle" font-weight="normal">D2</text>
+<rect x="16" y="112" width="56" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="44.0" y="129" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#3b1a78" text-anchor="middle" font-weight="normal">D3</text>
+<rect x="16" y="142" width="56" height="24" fill="#ffc9c9" stroke="#fa5252" stroke-width="1"/>
+<text x="44.0" y="159" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#8b1a1a" text-anchor="middle" font-weight="normal">E1</text>
+<rect x="16" y="172" width="56" height="24" fill="#ffc9c9" stroke="#fa5252" stroke-width="1"/>
+<text x="44.0" y="189" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#8b1a1a" text-anchor="middle" font-weight="normal">E2</text>
+<text x="110.0" y="42" font-family="Helvetica,Arial,sans-serif" font-size="14" fill="#495057" text-anchor="middle" font-weight="normal">Block 2</text>
+<rect x="82" y="52" width="56" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="110.0" y="69" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#3b1a78" text-anchor="middle" font-weight="normal">D1</text>
+<rect x="82" y="82" width="56" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="110.0" y="99" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#3b1a78" text-anchor="middle" font-weight="normal">D2</text>
+<rect x="82" y="112" width="56" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="110.0" y="129" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#3b1a78" text-anchor="middle" font-weight="normal">D3</text>
+<rect x="82" y="142" width="56" height="24" fill="#ffc9c9" stroke="#fa5252" stroke-width="1"/>
+<text x="110.0" y="159" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#8b1a1a" text-anchor="middle" font-weight="normal">E1</text>
+<rect x="82" y="172" width="56" height="24" fill="#ffc9c9" stroke="#fa5252" stroke-width="1"/>
+<text x="110.0" y="189" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#8b1a1a" text-anchor="middle" font-weight="normal">E2</text>
+<text x="176.0" y="42" font-family="Helvetica,Arial,sans-serif" font-size="14" fill="#495057" text-anchor="middle" font-weight="normal">Block 3</text>
+<rect x="148" y="52" width="56" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="176.0" y="69" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#3b1a78" text-anchor="middle" font-weight="normal">D1</text>
+<rect x="148" y="82" width="56" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="176.0" y="99" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#3b1a78" text-anchor="middle" font-weight="normal">D2</text>
+<rect x="148" y="112" width="56" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="176.0" y="129" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#3b1a78" text-anchor="middle" font-weight="normal">D3</text>
+<rect x="148" y="142" width="56" height="24" fill="#ffc9c9" stroke="#fa5252" stroke-width="1"/>
+<text x="176.0" y="159" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#8b1a1a" text-anchor="middle" font-weight="normal">E1</text>
+<rect x="148" y="172" width="56" height="24" fill="#ffc9c9" stroke="#fa5252" stroke-width="1"/>
+<text x="176.0" y="189" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#8b1a1a" text-anchor="middle" font-weight="normal">E2</text>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#868e96"/></marker></defs>
+<path d="M 216 124.0 L 238 124.0" stroke="#868e96" stroke-width="1.6" marker-end="url(#arrow)" fill="none"/>
+<text x="250" y="42" font-family="Helvetica,Arial,sans-serif" font-size="14" fill="#495057" text-anchor="start" font-weight="normal">interleaved</text>
+<text x="242" y="68" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#868e96" text-anchor="end" font-weight="normal">data</text>
+<rect x="250" y="52" width="50" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="275.0" y="68" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">1:D1</text>
+<rect x="304" y="52" width="50" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="329.0" y="68" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">2:D1</text>
+<rect x="358" y="52" width="50" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="383.0" y="68" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">3:D1</text>
+<rect x="412" y="52" width="50" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="437.0" y="68" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">1:D2</text>
+<rect x="466" y="52" width="50" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="491.0" y="68" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">2:D2</text>
+<rect x="520" y="52" width="50" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="545.0" y="68" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">3:D2</text>
+<rect x="574" y="52" width="50" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="599.0" y="68" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">1:D3</text>
+<rect x="628" y="52" width="50" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="653.0" y="68" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">2:D3</text>
+<rect x="682" y="52" width="50" height="24" fill="#d0bfff" stroke="#845ef7" stroke-width="1"/>
+<text x="707.0" y="68" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">3:D3</text>
+<text x="242" y="100" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#868e96" text-anchor="end" font-weight="normal">ecc</text>
+<rect x="250" y="84" width="50" height="24" fill="#ffc9c9" stroke="#fa5252" stroke-width="1"/>
+<text x="275.0" y="100" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">1:E1</text>
+<rect x="304" y="84" width="50" height="24" fill="#ffc9c9" stroke="#fa5252" stroke-width="1"/>
+<text x="329.0" y="100" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">2:E1</text>
+<rect x="358" y="84" width="50" height="24" fill="#ffc9c9" stroke="#fa5252" stroke-width="1"/>
+<text x="383.0" y="100" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">3:E1</text>
+<rect x="412" y="84" width="50" height="24" fill="#ffc9c9" stroke="#fa5252" stroke-width="1"/>
+<text x="437.0" y="100" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">1:E2</text>
+<rect x="466" y="84" width="50" height="24" fill="#ffc9c9" stroke="#fa5252" stroke-width="1"/>
+<text x="491.0" y="100" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">2:E2</text>
+<rect x="520" y="84" width="50" height="24" fill="#ffc9c9" stroke="#fa5252" stroke-width="1"/>
+<text x="545.0" y="100" font-family="Helvetica,Arial,sans-serif" font-size="12" fill="#212529" text-anchor="middle" font-weight="normal">3:E2</text>
+<text x="250" y="136" font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#868e96" text-anchor="start" font-weight="normal">one damaged patch hits every block only once</text>
+</svg>

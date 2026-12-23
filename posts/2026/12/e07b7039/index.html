@@ -1,0 +1,1009 @@
+<!doctype html><html lang=zh-cn><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name=robots content="noodp"><title>Kyuubi 源码分析 08：并发控制 - Victor's Code Journey</title><meta name=Description content="并发上限到底由谁决定？这一篇把 Kyuubi 的并发控制拆成四道闸门、三种背压策略，再把 v1.12.0 里连接限额的四个缺陷挖出来——它们会让限额悄悄失效，或者把一个没开任何会话的用户永远锁在门外。"><meta property="og:url" content="http://www.victorchu.info/posts/2026/12/e07b7039/"><meta property="og:site_name" content="Victor's Code Journey"><meta property="og:title" content="Kyuubi 源码分析 08：并发控制"><meta property="og:description" content="并发上限到底由谁决定？这一篇把 Kyuubi 的并发控制拆成四道闸门、三种背压策略，再把 v1.12.0 里连接限额的四个缺陷挖出来——它们会让限额悄悄失效，或者把一个没开任何会话的用户永远锁在门外。"><meta property="og:locale" content="zh_cn"><meta property="og:type" content="article"><meta property="article:section" content="posts"><meta property="article:published_time" content="2026-12-22T16:00:00+08:00"><meta property="article:modified_time" content="2026-12-22T16:00:00+08:00"><meta property="article:tag" content="Kyuubi"><meta property="article:tag" content="Big Data"><meta property="article:tag" content="SQL"><meta property="og:image" content="http://www.victorchu.info/blog-solid.svg"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/4c82619a/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/0c28a952/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/efea34e0/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/9c833610/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/e0c9e820/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/867a8e37/"><meta property="og:see_also" content="http://www.victorchu.info/posts/2026/12/3f7ca87d/"><meta name=twitter:card content="summary_large_image"><meta name=twitter:image content="http://www.victorchu.info/blog-solid.svg"><meta name=twitter:title content="Kyuubi 源码分析 08：并发控制"><meta name=twitter:description content="并发上限到底由谁决定？这一篇把 Kyuubi 的并发控制拆成四道闸门、三种背压策略，再把 v1.12.0 里连接限额的四个缺陷挖出来——它们会让限额悄悄失效，或者把一个没开任何会话的用户永远锁在门外。"><meta name=application-name content="Victor's Code Journey"><meta name=apple-mobile-web-app-title content="Victor's Code Journey"><meta name=theme-color content="#f8f8f8"><link rel="shortcut icon" type=image/x-icon href=/favicon.ico><link rel=icon type=image/png sizes=32x32 href=/favicon-32x32.png><link rel=icon type=image/png sizes=16x16 href=/favicon-16x16.png><link rel=apple-touch-icon sizes=180x180 href=/apple-touch-icon.png><link rel=canonical href=http://www.victorchu.info/posts/2026/12/e07b7039/><link rel=prev href=http://www.victorchu.info/posts/2026/12/b50f7cab/><link rel=next href=http://www.victorchu.info/posts/2026/12/63080123/><link rel=stylesheet href=/css/main.min.9b93a0246d9ea70fea71f5f1a0c75db3.css integrity="md5-m5OgJG2epw/qcfXxoMddsw=="><link rel=stylesheet href=/css/style.min.31d31d05b4f40ccf3f26fd8e1c088de9.css integrity="md5-MdMdBbT0DM8/Jv2OHAiN6Q=="><script type=application/ld+json>{"@context":"https://schema.org","@type":"BlogPosting","headline":"Kyuubi 源码分析 08：并发控制","inLanguage":"zh-cn","mainEntityOfPage":{"@type":"WebPage","@id":"http://www.victorchu.info/posts/2026/12/e07b7039/"},"image":[{"@type":"ImageObject","url":"http://www.victorchu.info/feature-images/concurrency.webp","width":800,"height":533}],"genre":"posts","keywords":["Kyuubi","Big Data","SQL"],"wordcount":8999,"url":"http://www.victorchu.info/posts/2026/12/e07b7039/","datePublished":"2026-12-22T16:00:00+08:00","dateModified":"2026-12-22T16:00:00+08:00","publisher":{"@type":"Organization","name":"victorchutian"},"author":[{"@type":"Person","name":"victorchutian","url":"http://www.victorchu.info/authors/victorchutian/"}],"description":"并发上限到底由谁决定？这一篇把 Kyuubi 的并发控制拆成四道闸门、三种背压策略，再把 v1.12.0 里连接限额的四个缺陷挖出来——它们会让限额悄悄失效，或者把一个没开任何会话的用户永远锁在门外。"}</script></head><body data-instant-intensity=viewport class="tw:flex tw:min-h-screen tw:flex-col"><script>function setTheme(e){document.body.setAttribute("theme",e),document.documentElement.className=e,document.documentElement.style.setProperty("color-scheme",e==="light"?"light":"dark"),e==="light"?document.documentElement.classList.remove("dark"):document.documentElement.classList.add("dark"),window.theme=e,window.isDark=window.theme!=="light"}function saveTheme(e){window.localStorage&&localStorage.setItem("theme",e)}function getMeta(e){const t=document.getElementsByTagName("meta");for(let n=0;n<t.length;n++)if(t[n].getAttribute("name")===e)return t[n];return""}if(window.localStorage&&localStorage.getItem("theme")){let e=localStorage.getItem("theme");e==="light"||e==="dark"?setTheme(e):setTheme(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}else"auto"==="light"||"auto"==="dark"?(setTheme("auto"),saveTheme("auto")):(saveTheme("auto"),setTheme(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"));let metaColors={light:"#f8f8f8",dark:"#161b22"};getMeta("theme-color").content=metaColors[document.body.getAttribute("theme")],window.switchThemeEventSet=new Set</script><div id=back-to-top></div><div id=mask></div><header class="desktop tw:print:hidden!" id=header-desktop><div class=header-wrapper><div class=header-title><a href=/ title="Victor's Code Journey"><img class="tw:inline tw:align-text-bottom tw:mr-1" src=/images/blog-solid.svg alt="Victor's Code Journey" height=32 width=32><span id=desktop-header-typeit class=typeit></span></a></div><div class=menu><div class=menu-inner><a class=menu-item href=/posts/>所有文章 </a><a class=menu-item href=/tags/>标签 </a><a class=menu-item href=/categories/>分类 </a><a class=menu-item href=/series/>系列 </a><a class=menu-item href=/about/>关于 </a><span class="menu-item delimiter"></span><span class="menu-item search" id=search-desktop>
+<input type=text placeholder="Search ..." id=search-input-desktop>
+<button class="search-button search-toggle" id=search-toggle-desktop title=搜索>
+<svg class="icon" viewBox="0 0 512 512"><path d="M505 442.7 405.3 343c-4.5-4.5-10.6-7-17-7H372c27.6-35.3 44-79.7 44-128C416 93.1 322.9.0 208 0S0 93.1.0 208s93.1 208 208 208c48.3.0 92.7-16.4 128-44v16.3c0 6.4 2.5 12.5 7 17l99.7 99.7c9.4 9.4 24.6 9.4 33.9.0l28.3-28.3c9.4-9.4 9.4-24.6.1-34zM208 336c-70.7.0-128-57.2-128-128 0-70.7 57.2-128 128-128 70.7.0 128 57.2 128 128 0 70.7-57.2 128-128 128z"/></svg>
+</button>
+<button class="search-button search-clear" id=search-clear-desktop title=清空>
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119 8 8 119 8 256s111 248 248 248 248-111 248-248S393 8 256 8zm121.6 313.1c4.7 4.7 4.7 12.3.0 17L338 377.6c-4.7 4.7-12.3 4.7-17 0L256 312l-65.1 65.6c-4.7 4.7-12.3 4.7-17 0L134.4 338c-4.7-4.7-4.7-12.3.0-17l65.6-65-65.6-65.1c-4.7-4.7-4.7-12.3.0-17l39.6-39.6c4.7-4.7 12.3-4.7 17 0l65 65.7 65.1-65.6c4.7-4.7 12.3-4.7 17 0l39.6 39.6c4.7 4.7 4.7 12.3.0 17L312 256l65.6 65.1z"/></svg>
+</button>
+<span class="search-button search-loading tw:animate-spin" id=search-loading-desktop><svg class="icon" viewBox="0 0 512 512"><path d="M304 48c0 26.51-21.49 48-48 48s-48-21.49-48-48 21.49-48 48-48 48 21.49 48 48zm-48 368c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zm208-208c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zM96 256c0-26.51-21.49-48-48-48S0 229.49.0 256s21.49 48 48 48 48-21.49 48-48zm12.922 99.078c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.491-48-48-48zm294.156.0c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.49-48-48-48zM108.922 60.922c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.491-48-48-48z"/></svg>
+</span></span><button class="menu-item theme-switch" aria-label=切换主题>
+<svg class="icon" viewBox="0 0 512 512"><path d="M8 256c0 136.966 111.033 248 248 248s248-111.034 248-248S392.966 8 256 8 8 119.033 8 256zm248 184V72c101.705.0 184 82.311 184 184 0 101.705-82.311 184-184 184z"/></svg></button></div></div></div></header><header class="mobile tw:print:hidden!" id=header-mobile><div class=header-container><div class=header-wrapper><div class=header-title><a href=/ title="Victor's Code Journey"><img class="tw:inline tw:align-text-bottom tw:mr-1" src=/images/blog-solid.svg alt="Victor's Code Journey" height=32 width=32><span id=mobile-header-typeit class=typeit></span></a></div><div class=menu-toggle id=menu-toggle-mobile><span></span><span></span><span></span></div></div><div class=menu id=menu-mobile><div class=search-wrapper><div class="search mobile" id=search-mobile><input type=text placeholder="Search ..." id=search-input-mobile>
+<button class="search-button search-toggle tw:h-10" id=search-toggle-mobile title=搜索>
+<svg class="icon" viewBox="0 0 512 512"><path d="M505 442.7 405.3 343c-4.5-4.5-10.6-7-17-7H372c27.6-35.3 44-79.7 44-128C416 93.1 322.9.0 208 0S0 93.1.0 208s93.1 208 208 208c48.3.0 92.7-16.4 128-44v16.3c0 6.4 2.5 12.5 7 17l99.7 99.7c9.4 9.4 24.6 9.4 33.9.0l28.3-28.3c9.4-9.4 9.4-24.6.1-34zM208 336c-70.7.0-128-57.2-128-128 0-70.7 57.2-128 128-128 70.7.0 128 57.2 128 128 0 70.7-57.2 128-128 128z"/></svg>
+</button>
+<button class="search-button search-clear tw:h-fit" id=search-clear-mobile title=清空>
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119 8 8 119 8 256s111 248 248 248 248-111 248-248S393 8 256 8zm121.6 313.1c4.7 4.7 4.7 12.3.0 17L338 377.6c-4.7 4.7-12.3 4.7-17 0L256 312l-65.1 65.6c-4.7 4.7-12.3 4.7-17 0L134.4 338c-4.7-4.7-4.7-12.3.0-17l65.6-65-65.6-65.1c-4.7-4.7-4.7-12.3.0-17l39.6-39.6c4.7-4.7 12.3-4.7 17 0l65 65.7 65.1-65.6c4.7-4.7 12.3-4.7 17 0l39.6 39.6c4.7 4.7 4.7 12.3.0 17L312 256l65.6 65.1z"/></svg>
+</button>
+<span class="search-button search-loading tw:animate-spin" id=search-loading-mobile><svg class="icon" viewBox="0 0 512 512"><path d="M304 48c0 26.51-21.49 48-48 48s-48-21.49-48-48 21.49-48 48-48 48 21.49 48 48zm-48 368c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zm208-208c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zM96 256c0-26.51-21.49-48-48-48S0 229.49.0 256s21.49 48 48 48 48-21.49 48-48zm12.922 99.078c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.491-48-48-48zm294.156.0c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.49-48-48-48zM108.922 60.922c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.491-48-48-48z"/></svg></span></div><button class=search-cancel id=search-cancel-mobile>
+取消</button></div><a class=menu-item href=/posts/ title>所有文章</a><a class=menu-item href=/tags/ title>标签</a><a class=menu-item href=/categories/ title>分类</a><a class=menu-item href=/series/ title>系列</a><a class=menu-item href=/about/ title>关于</a><button class="menu-item theme-switch tw:w-full" aria-label=切换主题>
+<svg class="icon" viewBox="0 0 512 512"><path d="M8 256c0 136.966 111.033 248 248 248s248-111.034 248-248S392.966 8 256 8 8 119.033 8 256zm248 184V72c101.705.0 184 82.311 184 184 0 101.705-82.311 184-184 184z"/></svg></button></div></div></header><div class="search-dropdown desktop"><div id=search-dropdown-desktop></div></div><div class="search-dropdown mobile"><div id=search-dropdown-mobile></div></div><main class="tw:mx-4 tw:flex-1"><div class="toc tw:print:hidden!" id=toc-auto><h2 class=toc-title>目录</h2><div class="toc-content always-active" id=toc-content-auto><nav id=TableOfContents><ul><li><a href=#一并发其实是四件事>一、&ldquo;并发"其实是四件事</a><ul><li><a href=#11-引擎并发只管了一半>1.1 引擎并发只管了一半</a></li></ul></li><li><a href=#二四道闸门>二、四道闸门</a><ul><li><a href=#21-闸门一连接限额>2.1 闸门一：连接限额</a></li><li><a href=#22-闸门二执行线程池>2.2 闸门二：执行线程池</a></li><li><a href=#23-闸门三引擎启动许可>2.3 闸门三：引擎启动许可</a></li><li><a href=#24-闸门四spark-调度器>2.4 闸门四：Spark 调度器</a></li></ul></li><li><a href=#三三种背压策略>三、三种背压策略</a><ul><li><a href=#31-拒绝发生在语句发出去之后>3.1 拒绝发生在语句发出去之后</a></li></ul></li><li><a href=#四限额是每实例的>四、限额是"每实例"的</a></li><li><a href=#五v1120-的四个缺陷>五、v1.12.0 的四个缺陷</a><ul><li><a href=#51-缺陷一会话创建失败额度不归还>5.1 缺陷一：会话创建失败，额度不归还</a></li><li><a href=#52-缺陷二连接被拒时前面几个-key-的计数不回滚>5.2 缺陷二：连接被拒时，前面几个 key 的计数不回滚</a></li><li><a href=#53-缺陷三白名单用户把别人的额度减没了>5.3 缺陷三：白名单用户把别人的额度减没了</a></li><li><a href=#54-缺陷四并发关闭同一个会话额度被减两次>5.4 缺陷四：并发关闭同一个会话，额度被减两次</a></li><li><a href=#55-修到哪一步了>5.5 修到哪一步了</a></li><li><a href=#56-四个缺陷的共同点>5.6 四个缺陷的共同点</a></li></ul></li><li><a href=#六想按人限并发得自己拼>六、想按人限并发，得自己拼</a><ul><li><a href=#61-fair-调度池怎么配>6.1 FAIR 调度池：怎么配</a></li><li><a href=#62-fair-能管什么不能管什么>6.2 FAIR 能管什么，不能管什么</a></li><li><a href=#63-资源队列按人切集群资源>6.3 资源队列：按人切集群资源</a></li><li><a href=#64-引擎隔离让按人有落点>6.4 引擎隔离：让"按人"有落点</a></li><li><a href=#65-三块怎么配>6.5 三块怎么配</a></li></ul></li><li><a href=#七卡在哪一层>七、卡在哪一层</a></li><li><a href=#结语>结语</a></li><li><a href=#源码坐标>源码坐标</a></li><li><a href=#参考资料>参考资料</a></li></ul></nav></div></div><dialog id=toc-dialog class="tw:max-w-full tw:w-full tw:max-h-full tw:h-full tw:ml-16"><div class="toc tw:mx-4 tw:max-w-full"><h2 class="tw:mx-0 tw:my-6 tw:uppercase tw:text-2xl">目录</h2><div class=toc-content><nav id=TableOfContents><ul><li><a href=#一并发其实是四件事>一、&ldquo;并发"其实是四件事</a><ul><li><a href=#11-引擎并发只管了一半>1.1 引擎并发只管了一半</a></li></ul></li><li><a href=#二四道闸门>二、四道闸门</a><ul><li><a href=#21-闸门一连接限额>2.1 闸门一：连接限额</a></li><li><a href=#22-闸门二执行线程池>2.2 闸门二：执行线程池</a></li><li><a href=#23-闸门三引擎启动许可>2.3 闸门三：引擎启动许可</a></li><li><a href=#24-闸门四spark-调度器>2.4 闸门四：Spark 调度器</a></li></ul></li><li><a href=#三三种背压策略>三、三种背压策略</a><ul><li><a href=#31-拒绝发生在语句发出去之后>3.1 拒绝发生在语句发出去之后</a></li></ul></li><li><a href=#四限额是每实例的>四、限额是"每实例"的</a></li><li><a href=#五v1120-的四个缺陷>五、v1.12.0 的四个缺陷</a><ul><li><a href=#51-缺陷一会话创建失败额度不归还>5.1 缺陷一：会话创建失败，额度不归还</a></li><li><a href=#52-缺陷二连接被拒时前面几个-key-的计数不回滚>5.2 缺陷二：连接被拒时，前面几个 key 的计数不回滚</a></li><li><a href=#53-缺陷三白名单用户把别人的额度减没了>5.3 缺陷三：白名单用户把别人的额度减没了</a></li><li><a href=#54-缺陷四并发关闭同一个会话额度被减两次>5.4 缺陷四：并发关闭同一个会话，额度被减两次</a></li><li><a href=#55-修到哪一步了>5.5 修到哪一步了</a></li><li><a href=#56-四个缺陷的共同点>5.6 四个缺陷的共同点</a></li></ul></li><li><a href=#六想按人限并发得自己拼>六、想按人限并发，得自己拼</a><ul><li><a href=#61-fair-调度池怎么配>6.1 FAIR 调度池：怎么配</a></li><li><a href=#62-fair-能管什么不能管什么>6.2 FAIR 能管什么，不能管什么</a></li><li><a href=#63-资源队列按人切集群资源>6.3 资源队列：按人切集群资源</a></li><li><a href=#64-引擎隔离让按人有落点>6.4 引擎隔离：让"按人"有落点</a></li><li><a href=#65-三块怎么配>6.5 三块怎么配</a></li></ul></li><li><a href=#七卡在哪一层>七、卡在哪一层</a></li><li><a href=#结语>结语</a></li><li><a href=#源码坐标>源码坐标</a></li><li><a href=#参考资料>参考资料</a></li></ul></nav></div></div></dialog><script>document.getElementsByTagName("main")[0].setAttribute("autoTOC","true")</script><article class="page single tw:print:w-full! tw:print:max-w-none! tw:print:m-0! tw:print:p-0!"><h1 class=single-title data-pagefind-meta=date:2026-12-22 data-pagefind-body>Kyuubi 源码分析 08：并发控制</h1><div class=post-meta><div class=post-meta-line><span class=post-author><span class=author><span class=screen-reader-text></span><a href=http://www.victorchu.info/authors/victorchutian/>victorchutian</a></span>
+</span>&nbsp;<span class=post-category>收录于 </span>&nbsp;<span class=post-category>类别 <a href=/categories/kyuubi/><svg class="icon" viewBox="0 0 512 512"><path d="M464 128H272l-54.63-54.63c-6-6-14.14-9.37-22.63-9.37H48C21.49 64 0 85.49.0 112v288c0 26.51 21.49 48 48 48h416c26.51.0 48-21.49 48-48V176c0-26.51-21.49-48-48-48zm0 272H48V112h140.12l54.63 54.63c6 6 14.14 9.37 22.63 9.37H464v224z"/></svg>Kyuubi</a></span>&nbsp;<span class=post-category>和</span>&nbsp;<span class=post-series>系列 <a href=/series/kyuubi-%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90/><svg class="icon" viewBox="0 0 512 512"><path d="M464 32H48C21.49 32 0 53.49.0 80v352c0 26.51 21.49 48 48 48h416c26.51.0 48-21.49 48-48V80c0-26.51-21.49-48-48-48zm-6 4e2H54a6 6 0 01-6-6V86a6 6 0 016-6h404a6 6 0 016 6v340a6 6 0 01-6 6zm-42-92v24c0 6.627-5.373 12-12 12H204c-6.627.0-12-5.373-12-12v-24c0-6.627 5.373-12 12-12h2e2c6.627.0 12 5.373 12 12zm0-96v24c0 6.627-5.373 12-12 12H204c-6.627.0-12-5.373-12-12v-24c0-6.627 5.373-12 12-12h2e2c6.627.0 12 5.373 12 12zm0-96v24c0 6.627-5.373 12-12 12H204c-6.627.0-12-5.373-12-12v-24c0-6.627 5.373-12 12-12h2e2c6.627.0 12 5.373 12 12zm-252 12c0 19.882-16.118 36-36 36s-36-16.118-36-36 16.118-36 36-36 36 16.118 36 36zm0 96c0 19.882-16.118 36-36 36s-36-16.118-36-36 16.118-36 36-36 36 16.118 36 36zm0 96c0 19.882-16.118 36-36 36s-36-16.118-36-36 16.118-36 36-36 36 16.118 36 36z"/></svg>Kyuubi 源码分析</a></span></div><div class=post-meta-line><svg class="icon" viewBox="0 0 448 512"><path d="M148 288h-40c-6.6.0-12-5.4-12-12v-40c0-6.6 5.4-12 12-12h40c6.6.0 12 5.4 12 12v40c0 6.6-5.4 12-12 12zm108-12v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm96 0v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm-96 96v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm-96 0v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm192 0v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm96-260v352c0 26.5-21.5 48-48 48H48c-26.5.0-48-21.5-48-48V112c0-26.5 21.5-48 48-48h48V12c0-6.6 5.4-12 12-12h40c6.6.0 12 5.4 12 12v52h128V12c0-6.6 5.4-12 12-12h40c6.6.0 12 5.4 12 12v52h48c26.5.0 48 21.5 48 48zm-48 346V160H48v298c0 3.3 2.7 6 6 6h340c3.3.0 6-2.7 6-6z"/></svg>&nbsp;<time datetime=2026-12-22>2026-12-22</time>&nbsp;<svg class="icon" viewBox="0 0 576 512"><path d="M402.3 344.9l32-32c5-5 13.7-1.5 13.7 5.7V464c0 26.5-21.5 48-48 48H48c-26.5.0-48-21.5-48-48V112c0-26.5 21.5-48 48-48h273.5c7.1.0 10.7 8.6 5.7 13.7l-32 32c-1.5 1.5-3.5 2.3-5.7 2.3H48v352h352V350.5c0-2.1.8-4.1 2.3-5.6zm156.6-201.8L296.3 405.7l-90.4 10c-26.2 2.9-48.5-19.2-45.6-45.6l10-90.4L432.9 17.1c22.9-22.9 59.9-22.9 82.7.0l43.2 43.2c22.9 22.9 22.9 60 .1 82.8zM460.1 174 402 115.9 216.2 301.8l-7.3 65.3 65.3-7.3L460.1 174zm64.8-79.7-43.2-43.2c-4.1-4.1-10.8-4.1-14.8.0L436 82l58.1 58.1 30.9-30.9c4-4.2 4-10.8-.1-14.9z"/></svg>&nbsp;<time datetime=2026-12-22>2026-12-22</time>&nbsp;<svg class="icon" viewBox="0 0 512 512"><path d="M497.9 142.1l-46.1 46.1c-4.7 4.7-12.3 4.7-17 0l-111-111c-4.7-4.7-4.7-12.3.0-17l46.1-46.1c18.7-18.7 49.1-18.7 67.9.0l60.1 60.1c18.8 18.7 18.8 49.1.0 67.9zM284.2 99.8 21.6 362.4.4 483.9c-2.9 16.4 11.4 30.6 27.8 27.8l121.5-21.3 262.6-262.6c4.7-4.7 4.7-12.3.0-17l-111-111c-4.8-4.7-12.4-4.7-17.1.0zM124.1 339.9c-5.5-5.5-5.5-14.3.0-19.8l154-154c5.5-5.5 14.3-5.5 19.8.0s5.5 14.3.0 19.8l-154 154c-5.5 5.5-14.3 5.5-19.8.0zM88 424h48v36.3l-64.5 11.3-31.1-31.1L51.7 376H88v48z"/></svg>&nbsp;约 8999 字&nbsp;
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119 8 8 119 8 256s111 248 248 248 248-111 248-248S393 8 256 8zm0 448c-110.5.0-2e2-89.5-2e2-2e2S145.5 56 256 56s2e2 89.5 2e2 2e2-89.5 2e2-2e2 2e2zm61.8-104.4-84.9-61.7c-3.1-2.3-4.9-5.9-4.9-9.7V116c0-6.6 5.4-12 12-12h32c6.6.0 12 5.4 12 12v141.7l66.8 48.6c5.4 3.9 6.5 11.4 2.6 16.8L334.6 349c-3.9 5.3-11.4 6.5-16.8 2.6z"/></svg>&nbsp;预计阅读 40 分钟&nbsp;&nbsp;<span id=busuanzi_container_page_pv>本文阅读量 <span id=busuanzi_value_page_pv></span> 次</span></div></div><div class=featured-image><img loading=eager src=/feature-images/concurrency.webp alt="并发上限到底由谁决定？这一篇把 Kyuubi 的并发控制拆成四道闸门、三种背压策略，再把 v1.12.0 里连接限额的四个缺陷挖出来——它们会让限额悄悄失效，或者把一个没开任何会话的用户永远锁在门外。" height=533 width=800></div><div class="details series-nav open"><div class="details-summary series-title"><span>系列 - Kyuubi 源码分析</span>
+<span class=details-icon><svg class="icon" viewBox="0 0 256 512"><path d="M224.3 273l-136 136c-9.4 9.4-24.6 9.4-33.9.0l-22.6-22.6c-9.4-9.4-9.4-24.6.0-33.9l96.4-96.4-96.4-96.4c-9.4-9.4-9.4-24.6.0-33.9L54.3 103c9.4-9.4 24.6-9.4 33.9.0l136 136c9.5 9.4 9.5 24.6.1 34z"/></svg></span></div><div class="details-content series-content"><nav><ul><li><a href=/posts/2026/12/4c82619a/>Kyuubi 全景：一个多租户 SQL 网关的内部结构</a></li><li><a href=/posts/2026/12/0c28a952/>Kyuubi 源码分析 02：会话与操作的完整生命周期</a></li><li><a href=/posts/2026/12/efea34e0/>Kyuubi 源码分析 03：引擎共享与 Share Level</a></li><li><a href=/posts/2026/12/9c833610/>Kyuubi 源码分析 04：服务发现与多实例高可用</a></li><li><a href=/posts/2026/12/e0c9e820/>Kyuubi 源码分析 05：批处理作业的提交与状态</a></li><li><a href=/posts/2026/12/867a8e37/>Kyuubi 源码分析 06：资源治理与可观测</a></li><li><a href=/posts/2026/12/3f7ca87d/>Kyuubi 源码分析 07：Spark Engine 内部</a></li><li><span class=active>Kyuubi 源码分析 08：并发控制</span></li></ul></nav></div></div><div class="details toc tw:print:block!" id=toc-static data-kept><div class="details-summary toc-title"><span>目录</span>
+<span class=details-icon><svg class="icon" viewBox="0 0 256 512"><path d="M224.3 273l-136 136c-9.4 9.4-24.6 9.4-33.9.0l-22.6-22.6c-9.4-9.4-9.4-24.6.0-33.9l96.4-96.4-96.4-96.4c-9.4-9.4-9.4-24.6.0-33.9L54.3 103c9.4-9.4 24.6-9.4 33.9.0l136 136c9.5 9.4 9.5 24.6.1 34z"/></svg></span></div><div class="details-content toc-content" id=toc-content-static><nav id=TableOfContents><ul><li><a href=#一并发其实是四件事>一、&ldquo;并发"其实是四件事</a><ul><li><a href=#11-引擎并发只管了一半>1.1 引擎并发只管了一半</a></li></ul></li><li><a href=#二四道闸门>二、四道闸门</a><ul><li><a href=#21-闸门一连接限额>2.1 闸门一：连接限额</a></li><li><a href=#22-闸门二执行线程池>2.2 闸门二：执行线程池</a></li><li><a href=#23-闸门三引擎启动许可>2.3 闸门三：引擎启动许可</a></li><li><a href=#24-闸门四spark-调度器>2.4 闸门四：Spark 调度器</a></li></ul></li><li><a href=#三三种背压策略>三、三种背压策略</a><ul><li><a href=#31-拒绝发生在语句发出去之后>3.1 拒绝发生在语句发出去之后</a></li></ul></li><li><a href=#四限额是每实例的>四、限额是"每实例"的</a></li><li><a href=#五v1120-的四个缺陷>五、v1.12.0 的四个缺陷</a><ul><li><a href=#51-缺陷一会话创建失败额度不归还>5.1 缺陷一：会话创建失败，额度不归还</a></li><li><a href=#52-缺陷二连接被拒时前面几个-key-的计数不回滚>5.2 缺陷二：连接被拒时，前面几个 key 的计数不回滚</a></li><li><a href=#53-缺陷三白名单用户把别人的额度减没了>5.3 缺陷三：白名单用户把别人的额度减没了</a></li><li><a href=#54-缺陷四并发关闭同一个会话额度被减两次>5.4 缺陷四：并发关闭同一个会话，额度被减两次</a></li><li><a href=#55-修到哪一步了>5.5 修到哪一步了</a></li><li><a href=#56-四个缺陷的共同点>5.6 四个缺陷的共同点</a></li></ul></li><li><a href=#六想按人限并发得自己拼>六、想按人限并发，得自己拼</a><ul><li><a href=#61-fair-调度池怎么配>6.1 FAIR 调度池：怎么配</a></li><li><a href=#62-fair-能管什么不能管什么>6.2 FAIR 能管什么，不能管什么</a></li><li><a href=#63-资源队列按人切集群资源>6.3 资源队列：按人切集群资源</a></li><li><a href=#64-引擎隔离让按人有落点>6.4 引擎隔离：让"按人"有落点</a></li><li><a href=#65-三块怎么配>6.5 三块怎么配</a></li></ul></li><li><a href=#七卡在哪一层>七、卡在哪一层</a></li><li><a href=#结语>结语</a></li><li><a href=#源码坐标>源码坐标</a></li><li><a href=#参考资料>参考资料</a></li></ul></nav></div></div><div class=content id=content data-pagefind-body><p>06 篇讲过 Server 侧有三道闸门，07 篇讲过引擎内部每个 operation 一个线程。
+两篇都只是路过，没把它们当成一个整体看过。</p><p>这一篇补上这个整体：<strong>Kyuubi 的并发控制不是一个功能，是四道各管一段的闸门，
+用了三种不同的背压策略，而且闸门里的计数器归属并不严谨。</strong></p><p>先摆三个场景，都是运维时真会遇到的那种。</p><p><strong>场景一</strong>：用户 A 反馈连不上 Kyuubi，报错是 <code>Connection limit per user reached</code>。
+翻他的会话列表，一个会话都没有。他自己也困惑：他压根没连上过。</p><p><strong>场景二</strong>：限流按 IP 配了 100，集群前面还挂了个网关，所有人的连接都从同一个 IP 出来。
+限额看着像没配——200 个人同时连，一个都没被拦。</p><p><strong>场景三</strong>：某条查询报 <code>Error submitting query in background, query rejected</code>，
+客户端拿到的是失败。可 Spark UI 上那个 job 还在跑，占着 executor 不放。</p><p><strong>场景四</strong>：集群前面挂了网关，某个用户反复重连若干次之后开始报
+<code>Connection limit per user reached</code>，哪怕他一个会话都没成功建起来。</p><p>四个场景的根因不一样：第一个是计数器没归还，第二个是计数器被多减，
+第三个是拒绝发生在语句已经发出去之后，第四个是连接被拒时留下的计数没人清。</p><p>本文的源码基线还是 Apache Kyuubi <code>v1.12.0</code>（commit <code>bca17a7b</code>），
+路径相对仓库根目录。</p><div class=table-wrapper><table><thead><tr><th>章节</th><th>回答的问题</th></tr></thead><tbody><tr><td>一、&ldquo;并发"其实是四件事</td><td>Kyuubi 管的是哪几种并发，哪一种完全不管</td></tr><tr><td>二、四道闸门</td><td>每道闸门归谁管、管到哪个维度、满了会怎样</td></tr><tr><td>三、三种背压策略</td><td>拒绝、超时失败、排队，症状各是什么</td></tr><tr><td>四、限额是"每实例"的</td><td>三台 Server 到底有几份额度</td></tr><tr><td>五、v1.12.0 的四个缺陷</td><td>限额为什么会失效，或者为什么把用户锁死</td></tr><tr><td>六、想按人限并发得自己拼</td><td>FAIR pool 管什么、不管什么，业界怎么选</td></tr><tr><td>七、卡在哪一层</td><td>三个指标定位并发问题</td></tr></tbody></table></div><h2 id=一并发其实是四件事 class=headerLink><a href=#%e4%b8%80%e5%b9%b6%e5%8f%91%e5%85%b6%e5%ae%9e%e6%98%af%e5%9b%9b%e4%bb%b6%e4%ba%8b class=header-mark></a>一、&ldquo;并发"其实是四件事</h2><p>谈并发之前得先把它拆开。Kyuubi 源码里跟并发沾边的东西分属四个对象，
+而这四个对象的并发度，分别由不同的一方决定。</p><div class=table-wrapper><table><thead><tr><th>并发对象</th><th>说的是什么</th><th>并发度由谁决定</th></tr></thead><tbody><tr><td>连接并发</td><td>同一个用户能同时开几个会话</td><td>Server 侧的连接限额</td></tr><tr><td>语句并发</td><td>同一个引擎里能同时跑几条语句</td><td>Server 与引擎两侧的 execPool</td></tr><tr><td>引擎并发</td><td>能同时启动几个引擎、能同时存活几个引擎</td><td>启动许可信号量（只管前者）</td></tr><tr><td>任务并发</td><td>一条 SQL 内部 Spark 的 task 能并行到什么程度</td><td>集群 core 数与 Spark 调度模式</td></tr></tbody></table></div><p>这张表里最值得看的是最后一行：<strong>Kyuubi 的并发控制止步于 Spark 之前</strong>。
+一条 SQL 拆成多少个 task、这些 task 怎么抢 core，是 Spark 的事，Kyuubi 一个字都不管。
+换句话说，前面几层的"并发 100"落到 Spark 这一层，完全可能同时只有 1 个 job 在跑。</p><p>这张图是全文的骨架，后面每一道闸门都对应其中一格：</p><pre class=mermaid>flowchart TB
+    A["连接并发<br>同时开几个会话"] --> A1["闸门一 连接限额<br>SessionLimiter"]
+    B["语句并发<br>同时跑几条语句"] --> B1["闸门二 执行线程池<br>execPool"]
+    C["引擎并发<br>同时启动几个引擎"] --> C1["闸门三 启动许可<br>Semaphore"]
+    D["引擎并发<br>同时存活几个引擎"] --> D1["没有闸门<br>只能靠引擎自己退出"]
+    E["任务并发<br>一条 SQL 拆几个 task"] --> E1["闸门四 Spark 调度器<br>FAIR pool"]
+    classDef gap fill:#fde2e2,stroke:#c0504d
+    class D1 gap
+</pre><h3 id=11-引擎并发只管了一半 class=headerLink><a href=#11-%e5%bc%95%e6%93%8e%e5%b9%b6%e5%8f%91%e5%8f%aa%e7%ae%a1%e4%ba%86%e4%b8%80%e5%8d%8a class=header-mark></a>1.1 引擎并发只管了一半</h3><p>「同时启动几个引擎」有闸门，<code>kyuubi.server.limit.engine.startup</code> 管的就是它。
+「同时存活几个引擎」没有闸门——Server 侧没有一个按用户或全局计数的引擎数上限。</p><p>它只有三个间接的约束：</p><ul><li>引擎空闲太久会自己退出（06 篇）；</li><li>引擎池 <code>kyuubi.engine.pool.size</code> 决定复用哪个现成引擎，不是限制有几个（06 篇）；</li><li>启动要走启动许可，所以"起得多"会被限速，&ldquo;活得久"不会。</li></ul><p>所以"某个用户开了 50 个引擎把集群打爆"这种事，Kyuubi 原生不管。
+真要防，得靠引擎侧的资源隔离，或者在 Kyuubi 前面放一层配额网关。</p><h2 id=二四道闸门 class=headerLink><a href=#%e4%ba%8c%e5%9b%9b%e9%81%93%e9%97%b8%e9%97%a8 class=header-mark></a>二、四道闸门</h2><p>四道闸门分布在请求链的不同位置上，管的东西也不一样。
+这一节逐个拆开，先不管它们之间的配合问题。</p><h3 id=21-闸门一连接限额 class=headerLink><a href=#21-%e9%97%b8%e9%97%a8%e4%b8%80%e8%bf%9e%e6%8e%a5%e9%99%90%e9%a2%9d class=header-mark></a>2.1 闸门一：连接限额</h3><p>这是唯一一道<strong>按人</strong>设限的闸门，配置项在 <code>KyuubiConf</code> 里是三个维度加三个名单：</p><div class=table-wrapper><table><thead><tr><th>配置项</th><th>维度</th><th>默认值</th></tr></thead><tbody><tr><td><code>kyuubi.server.limit.connections.per.user</code></td><td>单个用户</td><td>不限</td></tr><tr><td><code>kyuubi.server.limit.connections.per.ipaddress</code></td><td>单个 IP</td><td>不限</td></tr><tr><td><code>kyuubi.server.limit.connections.per.user.ipaddress</code></td><td>用户 + IP 组合</td><td>不限</td></tr><tr><td><code>kyuubi.server.limit.connections.user.unlimited.list</code></td><td>白名单，不计入限额</td><td>空</td></tr><tr><td><code>kyuubi.server.limit.connections.user.deny.list</code></td><td>黑名单，直接拒绝</td><td>空</td></tr><tr><td><code>kyuubi.server.limit.connections.ip.deny.list</code></td><td>IP 黑名单</td><td>空</td></tr></tbody></table></div><p>实现是三个计数器（用户、IP、用户+IP 各一个），检查发生在 <code>openSession</code>：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-1 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-server/src/main/scala/org/apache/kyuubi/session/SessionLimiter.scala
+</span></span></span><span class=line><span class=cl><span class=k>private</span> <span class=k>def</span> <span class=n>incrLimitCount</span><span class=o>(</span><span class=n>key</span><span class=k>:</span> <span class=kt>String</span><span class=o>,</span> <span class=n>limit</span><span class=k>:</span> <span class=kt>Int</span><span class=o>,</span> <span class=n>errorMsg</span><span class=k>:</span> <span class=kt>String</span><span class=o>)</span><span class=k>:</span> <span class=kt>Unit</span> <span class=o>=</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>count</span> <span class=k>=</span> <span class=nc>_counters</span><span class=o>.</span><span class=n>computeIfAbsent</span><span class=o>(</span><span class=n>key</span><span class=o>,</span> <span class=k>_</span> <span class=k>=&gt;</span> <span class=k>new</span> <span class=nc>AtomicInteger</span><span class=o>())</span>
+</span></span><span class=line><span class=cl>  <span class=k>if</span> <span class=o>(</span><span class=n>count</span><span class=o>.</span><span class=n>incrementAndGet</span><span class=o>()</span> <span class=o>&gt;</span> <span class=n>limit</span><span class=o>)</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=n>count</span><span class=o>.</span><span class=n>decrementAndGet</span><span class=o>()</span>
+</span></span><span class=line><span class=cl>    <span class=k>throw</span> <span class=nc>KyuubiSQLException</span><span class=o>(</span><span class=n>errorMsg</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>这里有四个容易忽略的性质，后面第五章要用到：</p><ol><li><strong>超限即拒</strong>，在 OpenSession 阶段就失败，语句还没开始跑；</li><li><strong>被拒的连接不占额度</strong>——但只对拒绝它的那个 key 成立，
+排在它前面几个 key 的加法没退回去（见 5.2 节）；</li><li><strong>白名单用户整体跳过</strong>，三个计数器一个都不加；</li><li><strong>它数的是会话，不是语句</strong>。一个用户开一个会话跑一百条 SQL，限额一次都不涨。</li></ol><p>第 4 条意味着：<strong>连接限额不是语句并发限流</strong>。想限制"一个用户最多同时跑几条 SQL&rdquo;，
+这个配置帮不上忙。</p><h3 id=22-闸门二执行线程池 class=headerLink><a href=#22-%e9%97%b8%e9%97%a8%e4%ba%8c%e6%89%a7%e8%a1%8c%e7%ba%bf%e7%a8%8b%e6%b1%a0 class=header-mark></a>2.2 闸门二：执行线程池</h3><p>Server 侧和引擎侧各有一个 execPool，配置项成对出现，引擎侧默认回落到 Server 侧：</p><div class=table-wrapper><table><thead><tr><th>配置项</th><th>默认值</th><th>管什么</th></tr></thead><tbody><tr><td><code>kyuubi.backend.server.exec.pool.size</code></td><td>100</td><td>Server 侧执行线程数</td></tr><tr><td><code>kyuubi.backend.server.exec.pool.wait.queue.size</code></td><td>100</td><td>Server 侧等待队列长度</td></tr><tr><td><code>kyuubi.backend.engine.exec.pool.size</code></td><td>回落到 Server 侧</td><td>引擎侧执行线程数</td></tr><tr><td><code>kyuubi.backend.engine.exec.pool.wait.queue.size</code></td><td>回落到 Server 侧</td><td>引擎侧等待队列长度</td></tr></tbody></table></div><p>线程池的实现是有界队列加固定线程：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-2 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-common/src/main/scala/org/apache/kyuubi/util/ThreadUtils.scala
+</span></span></span><span class=line><span class=cl><span class=k>def</span> <span class=n>newDaemonQueuedThreadPool</span><span class=o>(</span>
+</span></span><span class=line><span class=cl>    <span class=n>poolSize</span><span class=k>:</span> <span class=kt>Int</span><span class=o>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>poolQueueSize</span><span class=k>:</span> <span class=kt>Int</span><span class=o>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>keepAliveMs</span><span class=k>:</span> <span class=kt>Long</span><span class=o>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>threadPoolName</span><span class=k>:</span> <span class=kt>String</span><span class=o>)</span><span class=k>:</span> <span class=kt>ThreadPoolExecutor</span> <span class=o>=</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>nameFactory</span> <span class=k>=</span> <span class=k>new</span> <span class=nc>NamedThreadFactory</span><span class=o>(</span><span class=n>threadPoolName</span><span class=o>,</span> <span class=n>daemon</span> <span class=k>=</span> <span class=kc>true</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>queue</span> <span class=k>=</span> <span class=k>new</span> <span class=nc>LinkedBlockingQueue</span><span class=o>[</span><span class=kt>Runnable</span><span class=o>](</span><span class=n>poolQueueSize</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>executor</span> <span class=k>=</span> <span class=k>new</span> <span class=nc>ThreadPoolExecutor</span><span class=o>(</span>
+</span></span><span class=line><span class=cl>    <span class=n>poolSize</span><span class=o>,</span> <span class=n>poolSize</span><span class=o>,</span> <span class=n>keepAliveMs</span><span class=o>,</span> <span class=nc>TimeUnit</span><span class=o>.</span><span class=nc>MILLISECONDS</span><span class=o>,</span> <span class=n>queue</span><span class=o>,</span> <span class=n>nameFactory</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=n>executor</span><span class=o>.</span><span class=n>allowCoreThreadTimeOut</span><span class=o>(</span><span class=kc>true</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=n>executor</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>线程池满了任务进队列，队列也满了直接抛 <code>RejectedExecutionException</code>。</p><p>这里有个容易被忽略的细节：<strong>Server 侧这 100 个线程不是在跑 SQL，是在等。</strong>
+往这个池子里 submit 的任务有两类：</p><ul><li><code>LaunchEngine</code>——启动引擎，占住线程直到引擎注册成功或失败；</li><li><code>ExecuteStatement</code> 的轮询任务——盯着引擎那边的查询，占住线程直到查询结束。</li></ul><p>也就是说，一条跑十分钟的查询，会占住 Server 一个线程十分钟；
+一次引擎启动也会占住一个线程，启动慢的时候这个占用还会拉长。
+两类任务在同一个池子里，谁也不比谁优先。</p><h3 id=23-闸门三引擎启动许可 class=headerLink><a href=#23-%e9%97%b8%e9%97%a8%e4%b8%89%e5%bc%95%e6%93%8e%e5%90%af%e5%8a%a8%e8%ae%b8%e5%8f%af class=header-mark></a>2.3 闸门三：引擎启动许可</h3><p>引擎启动是重活：要拉起一个 JVM、连上 YARN 或 K8s、等应用注册成功。
+几十个用户同时第一次查询，Server 同一时刻发起几十个启动请求，很容易把自己压垮。</p><p><code>kyuubi.server.limit.engine.startup</code> 给这道闸门用的，它是个信号量：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-3 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-server/src/main/scala/org/apache/kyuubi/engine/EngineRef.scala
+</span></span></span><span class=line><span class=cl><span class=k>if</span> <span class=o>(!</span><span class=n>startupProcessSemaphore</span><span class=o>.</span><span class=n>forall</span><span class=o>(</span><span class=k>_</span><span class=o>.</span><span class=n>tryAcquire</span><span class=o>(</span><span class=n>timeout</span><span class=o>,</span> <span class=nc>TimeUnit</span><span class=o>.</span><span class=nc>MILLISECONDS</span><span class=o>)))</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=nc>MetricsSystem</span><span class=o>.</span><span class=n>tracing</span><span class=o>(</span><span class=k>_</span><span class=o>.</span><span class=n>incCount</span><span class=o>(</span><span class=nc>MetricRegistry</span><span class=o>.</span><span class=n>name</span><span class=o>(</span><span class=nc>ENGINE_TIMEOUT</span><span class=o>,</span> <span class=n>appUser</span><span class=o>)))</span>
+</span></span><span class=line><span class=cl>  <span class=k>throw</span> <span class=nc>KyuubiSQLException</span><span class=o>(</span>
+</span></span><span class=line><span class=cl>    <span class=s>s&#34;Timeout(</span><span class=si>$timeout</span><span class=s> ms, you can modify </span><span class=si>${</span><span class=nc>ENGINE_INIT_TIMEOUT</span><span class=o>.</span><span class=n>key</span><span class=si>}</span><span class=s> to change it) to&#34;</span> <span class=o>+</span>
+</span></span><span class=line><span class=cl>      <span class=s>s&#34; acquires a permit from engine builder semaphore.&#34;</span><span class=o>)</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>三个细节：</p><ol><li><strong>许可的边界在"提交进程返回"这里</strong>。集群部署（YARN / K8s）下提交进程很快就返回，许可随之释放，
+后面"等引擎注册成功"那段不再占着；本地部署没有单独的提交进程，许可一直占到引擎注册成功。
+引擎正常跑着的时候不占许可。</li><li><strong>等待是有限时的</strong>，拿不到就抛异常，不会一直排下去。</li><li><strong>等待用的超时和引擎注册用的超时是同一个值</strong>：<code>kyuubi.session.engine.initialize.timeout</code>，默认 180 秒。</li></ol><p>第 3 条有个副作用：排队等许可的时间会吃掉引擎注册的时间。
+许可抢不到时报的错，和"引擎启动超时"报的是同一句模板，
+排查时很容易把"启动许可不够"误判成"引擎起不来&rdquo;。</p><h3 id=24-闸门四spark-调度器 class=headerLink><a href=#24-%e9%97%b8%e9%97%a8%e5%9b%9bspark-%e8%b0%83%e5%ba%a6%e5%99%a8 class=header-mark></a>2.4 闸门四：Spark 调度器</h3><p>最后一道在 Spark 那边。Kyuubi 把一个 pool 名字塞进 Spark 的 local property：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-4 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// externals/kyuubi-spark-sql-engine/src/main/scala/org/apache/kyuubi/engine/spark/operation/
+</span></span></span><span class=line><span class=cl><span class=c1>// SparkOperation.scala
+</span></span></span><span class=line><span class=cl><span class=n>schedulerPool</span> <span class=k>match</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>case</span> <span class=nc>Some</span><span class=o>(</span><span class=n>pool</span><span class=o>)</span> <span class=k>=&gt;</span>
+</span></span><span class=line><span class=cl>    <span class=n>spark</span><span class=o>.</span><span class=n>sparkContext</span><span class=o>.</span><span class=n>setLocalProperty</span><span class=o>(</span><span class=nc>SPARK_SCHEDULER_POOL_KEY</span><span class=o>,</span> <span class=n>pool</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=k>case</span> <span class=nc>None</span> <span class=k>=&gt;</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p><code>SPARK_SCHEDULER_POOL_KEY</code> 就是 <code>spark.scheduler.pool</code>，
+配置项是 <code>kyuubi.operation.scheduler.pool</code>，没配就不设。
+而这个配置项自己的文档里写得很清楚：<strong>必须先把 <code>spark.scheduler.mode</code> 改成 FAIR 才生效</strong>，
+FIFO 模式下 Spark 根本不看 pool。</p><h2 id=三三种背压策略 class=headerLink><a href=#%e4%b8%89%e4%b8%89%e7%a7%8d%e8%83%8c%e5%8e%8b%e7%ad%96%e7%95%a5 class=header-mark></a>三、三种背压策略</h2><p>四道闸门在"满了"的时候，行为并不一样。归纳下来是三种策略：拒绝、超时失败、排队。</p><div class=table-wrapper><table><thead><tr><th>闸门</th><th>满了会怎样</th><th>客户端看到什么</th></tr></thead><tbody><tr><td>连接限额</td><td>当场拒绝</td><td><code>Connection limit per user reached</code></td></tr><tr><td>execPool（Server / 引擎）</td><td>排队 100 个，再满就拒绝</td><td><code>Error submitting query in background, query rejected</code></td></tr><tr><td>启动许可</td><td>等待，超时放弃</td><td><code>Timeout(...) to acquires a permit from engine builder semaphore</code></td></tr><tr><td>Spark 调度器</td><td>一直排队</td><td>不报错，Spark UI 上排队</td></tr></tbody></table></div><p><strong>Kyuubi 层基本不排队。</strong> 唯一能排的地方是 execPool 那 100 个位置的等待队列，
+超出这个数就是失败。真正会无限期排队的只有 Spark。</p><p>这个差别决定了重试策略：Kyuubi 层报出来的失败，重试只会再失败一次；
+但重试也不是没代价——下一次重试会真的多跑一份作业。</p><h3 id=31-拒绝发生在语句发出去之后 class=headerLink><a href=#31-%e6%8b%92%e7%bb%9d%e5%8f%91%e7%94%9f%e5%9c%a8%e8%af%ad%e5%8f%a5%e5%8f%91%e5%87%ba%e5%8e%bb%e4%b9%8b%e5%90%8e class=header-mark></a>3.1 拒绝发生在语句发出去之后</h3><p>Server 侧 <code>ExecuteStatement</code> 的执行顺序值得单独看一眼：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-5 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-server/src/main/scala/org/apache/kyuubi/operation/ExecuteStatement.scala
+</span></span></span><span class=line><span class=cl><span class=k>override</span> <span class=k>protected</span> <span class=k>def</span> <span class=n>runInternal</span><span class=o>()</span><span class=k>:</span> <span class=kt>Unit</span> <span class=o>=</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>if</span> <span class=o>(</span><span class=n>isTimeoutMonitorEnabled</span><span class=o>)</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=n>addTimeoutMonitor</span><span class=o>(</span><span class=n>queryTimeout</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span>
+</span></span><span class=line><span class=cl>  <span class=n>executeStatement</span><span class=o>()</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>sessionManager</span> <span class=k>=</span> <span class=n>session</span><span class=o>.</span><span class=n>sessionManager</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>asyncOperation</span><span class=k>:</span> <span class=kt>Runnable</span> <span class=o>=</span> <span class=o>()</span> <span class=k>=&gt;</span> <span class=n>waitStatementComplete</span><span class=o>()</span>
+</span></span><span class=line><span class=cl>  <span class=k>try</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=k>val</span> <span class=n>opHandle</span> <span class=k>=</span> <span class=n>sessionManager</span><span class=o>.</span><span class=n>submitBackgroundOperation</span><span class=o>(</span><span class=n>asyncOperation</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>    <span class=n>setBackgroundHandle</span><span class=o>(</span><span class=n>opHandle</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span> <span class=k>catch</span> <span class=n>onError</span><span class=o>(</span><span class=s>&#34;submitting query in background, query rejected&#34;</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl>  <span class=k>if</span> <span class=o>(!</span><span class=n>shouldRunAsync</span><span class=o>)</span> <span class=n>getBackgroundHandle</span><span class=o>.</span><span class=n>get</span><span class=o>()</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p><code>executeStatement()</code> 排在前面，它做的事是把语句<strong>发给引擎</strong>（引擎侧收到的 <code>runAsync</code> 固定是 true）。
+真正提交到线程池的，是后面那个"盯着这条查询"的轮询任务。</p><p>于是 Server 的 execPool 满了的时候，顺序是这样的：</p><pre class=mermaid>sequenceDiagram
+    participant C as 客户端
+    participant KS as Kyuubi Server
+    participant E as 引擎
+    participant P as Server execPool
+    C->>KS: ExecuteStatement
+    KS->>E: 转发语句，异步
+    E-->>KS: 引擎开始执行
+    KS->>P: 提交盯查询的任务
+    P--xKS: 队列已满，拒绝
+    KS-->>C: query rejected
+    Note over E: job 继续在集群里跑
+</pre><p>走到最后一步，客户端拿到的是失败，引擎那边的 job 却还在跑，占着 executor 不放。
+客户端如果照着"失败就重试"的常规做法处理，集群上就会多出一份重复作业。</p><p>引擎侧的拒绝是干净的：任务没进池，<code>spark.sql</code> 根本没被执行。
+Server 侧这个顺序问题，是 Kyuubi 并发控制里最需要提醒使用者注意的一处。</p><h2 id=四限额是每实例的 class=headerLink><a href=#%e5%9b%9b%e9%99%90%e9%a2%9d%e6%98%af%e6%af%8f%e5%ae%9e%e4%be%8b%e7%9a%84 class=header-mark></a>四、限额是"每实例"的</h2><p>三道 Kyuubi 自己的闸门，作用域都是<strong>单个 Kyuubi Server 进程</strong>：</p><ul><li>连接限额的计数器是进程内的一个 <code>ConcurrentHashMap</code>；</li><li>execPool 是进程内的线程池；</li><li>启动许可是进程内的 <code>Semaphore</code>。</li></ul><p>Kyuubi 里真正跨实例共享的，主要是两样东西：引擎注册表（ZooKeeper 或 etcd）和批处理作业的 metadata 表。
+交互式会话这条链上，没有任何全局计数器。</p><p>所以三台 Kyuubi Server 各配 <code>per.user = 10</code>，实际额度是 30，不是 10。
+想在集群层面限住总量，Kyuubi 交互式会话这条链给不了这个能力，
+得自己在前面放一层网关，或者把配额做进引擎侧（YARN 队列、K8s ResourceQuota）。</p><p>批处理那条链不一样：它先写 metadata 表再由实例提交，
+调度状态落在数据库里，跨实例可见。05 篇讲过那条链，这里不重复。</p><h2 id=五v1120-的四个缺陷 class=headerLink><a href=#%e4%ba%94v1120-%e7%9a%84%e5%9b%9b%e4%b8%aa%e7%bc%ba%e9%99%b7 class=header-mark></a>五、v1.12.0 的四个缺陷</h2><p>这一节是本文的重点。前两篇讲过 Server 侧有闸门，但没讲闸门里的计数器怎么加减。
+读 v1.12.0 的 <code>SessionLimiter</code> 会发现：<strong>加和减并不对称</strong>。</p><p>它的全貌是这样的：<code>increment</code> 给用户、IP、用户+IP 三个计数器各加一，
+<code>decrement</code> 给这三个各减一。两个方法看起来是对称的，问题出在调用它们的时机上。</p><p>四个缺陷分两种症状：前两个让用户被<strong>锁在门外</strong>（他没开会话，却被说超限），
+后两个让限额<strong>悄悄放松</strong>（该拦的没拦住）。</p><pre class=mermaid>flowchart TB
+    OPEN["openSession 先加计数"] --> INC["increment<br>依次给三个 key 加一"]
+    OPEN --> CREATE["再建会话"]
+    CREATE -->|"成功"| CLOSE["closeSession 时减一"]
+    CREATE -->|"失败：配置校验不过"| LEAK["计数留在原地<br>缺陷一"]
+    INC -->|"中途被拒：前面几个 key 不回滚"| LEAK2["前面几个 key 的计数留下<br>缺陷二"]
+    INC -->|"unlimited.list 用户直接跳过"| SKIP["三个计数器都不加"]
+    SKIP --> CLOSE
+    CLOSE -->|"但 closeSession 照减不误"| OVER["同 IP 的额度被白名单用户吃掉<br>缺陷三"]
+    CLOSE -->|"两个线程同时关一个会话"| RACE["减了两次<br>缺陷四"]
+</pre><h3 id=51-缺陷一会话创建失败额度不归还 class=headerLink><a href=#51-%e7%bc%ba%e9%99%b7%e4%b8%80%e4%bc%9a%e8%af%9d%e5%88%9b%e5%bb%ba%e5%a4%b1%e8%b4%a5%e9%a2%9d%e5%ba%a6%e4%b8%8d%e5%bd%92%e8%bf%98 class=header-mark></a>5.1 缺陷一：会话创建失败，额度不归还</h3><p><code>openSession</code> 的顺序是先加计数，再建会话：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-6 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-server/src/main/scala/org/apache/kyuubi/session/KyuubiSessionManager.scala
+</span></span></span><span class=line><span class=cl><span class=k>override</span> <span class=k>def</span> <span class=n>openSession</span><span class=o>(</span>
+</span></span><span class=line><span class=cl>    <span class=n>protocol</span><span class=k>:</span> <span class=kt>TProtocolVersion</span><span class=o>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>user</span><span class=k>:</span> <span class=kt>String</span><span class=o>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>password</span><span class=k>:</span> <span class=kt>String</span><span class=o>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>ipAddress</span><span class=k>:</span> <span class=kt>String</span><span class=o>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>conf</span><span class=k>:</span> <span class=kt>Map</span><span class=o>[</span><span class=kt>String</span>, <span class=kt>String</span><span class=o>])</span><span class=k>:</span> <span class=kt>SessionHandle</span> <span class=o>=</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>username</span> <span class=k>=</span> <span class=nc>Option</span><span class=o>(</span><span class=n>user</span><span class=o>).</span><span class=n>filter</span><span class=o>(</span><span class=k>_</span><span class=o>.</span><span class=n>nonEmpty</span><span class=o>).</span><span class=n>getOrElse</span><span class=o>(</span><span class=s>&#34;anonymous&#34;</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=n>limiter</span><span class=o>.</span><span class=n>foreach</span><span class=o>(</span><span class=k>_</span><span class=o>.</span><span class=n>increment</span><span class=o>(</span><span class=nc>UserIpAddress</span><span class=o>(</span><span class=n>username</span><span class=o>,</span> <span class=n>ipAddress</span><span class=o>)))</span>
+</span></span><span class=line><span class=cl>  <span class=k>try</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=k>super</span><span class=o>.</span><span class=n>openSession</span><span class=o>(</span><span class=n>protocol</span><span class=o>,</span> <span class=n>username</span><span class=o>,</span> <span class=n>password</span><span class=o>,</span> <span class=n>ipAddress</span><span class=o>,</span> <span class=n>conf</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span> <span class=k>catch</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=o>...</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>而"建会话"这一步会做配置校验。<code>AbstractSession</code> 里那行 <code>normalizedConf</code> 是个 <code>val</code>，
+校验不通过就直接在构造函数里抛异常：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-7 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-common/src/main/scala/org/apache/kyuubi/session/AbstractSession.scala
+</span></span></span><span class=line><span class=cl><span class=k>val</span> <span class=n>normalizedConf</span><span class=k>:</span> <span class=kt>Map</span><span class=o>[</span><span class=kt>String</span>, <span class=kt>String</span><span class=o>]</span> <span class=k>=</span> <span class=n>sessionManager</span><span class=o>.</span><span class=n>validateAndNormalizeConf</span><span class=o>(</span><span class=n>conf</span><span class=o>)</span></span></span></code></pre></div><p><code>validateKey</code> 遇到被禁掉的配置项会抛异常，比如命中 <code>kyuubi.session.conf.restrict.list</code> 的键，
+或者带 <code>env:</code> 前缀的键。</p><p>问题出在这个会话<strong>从来没进过 <code>handleToSession</code></strong>——它死在构造函数里。
+归还计数的 <code>closeSession</code> 只对已登记的会话跑，所以这一次加的计数留在了原地。</p><p>后果是：用户每次带一个被禁掉的配置项来连接，计数就 +1 且不归还。
+失败次数攒到 <code>kyuubi.server.limit.connections.per.user</code> 之后，
+这个用户<strong>即使一个会话都没开</strong>，也会被 <code>Connection limit per user reached</code> 拒在门外，
+一直拒到 Server 重启。</p><p>上游把它记成了 KYUUBI #7759，标题是
+&ldquo;Reduce the connection limit count when session creation fails&rdquo;。</p><h3 id=52-缺陷二连接被拒时前面几个-key-的计数不回滚 class=headerLink><a href=#52-%e7%bc%ba%e9%99%b7%e4%ba%8c%e8%bf%9e%e6%8e%a5%e8%a2%ab%e6%8b%92%e6%97%b6%e5%89%8d%e9%9d%a2%e5%87%a0%e4%b8%aa-key-%e7%9a%84%e8%ae%a1%e6%95%b0%e4%b8%8d%e5%9b%9e%e6%bb%9a class=header-mark></a>5.2 缺陷二：连接被拒时，前面几个 key 的计数不回滚</h3><p><code>increment</code> 是挨着给三个 key 加计数的：先 <code>user:ipaddress</code>，再 <code>user</code>，最后 <code>ipaddress</code>。
+而 <code>incrLimitCount</code> 一旦发现某个 key 超限就抛异常，它只把<strong>自己那一个</strong> key 的加法退回去：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-8 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-server/src/main/scala/org/apache/kyuubi/session/SessionLimiter.scala
+</span></span></span><span class=line><span class=cl><span class=k>private</span> <span class=k>def</span> <span class=n>incrLimitCount</span><span class=o>(</span><span class=n>key</span><span class=k>:</span> <span class=kt>String</span><span class=o>,</span> <span class=n>limit</span><span class=k>:</span> <span class=kt>Int</span><span class=o>,</span> <span class=n>errorMsg</span><span class=k>:</span> <span class=kt>String</span><span class=o>)</span><span class=k>:</span> <span class=kt>Unit</span> <span class=o>=</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>count</span> <span class=k>=</span> <span class=nc>_counters</span><span class=o>.</span><span class=n>computeIfAbsent</span><span class=o>(</span><span class=n>key</span><span class=o>,</span> <span class=k>_</span> <span class=k>=&gt;</span> <span class=k>new</span> <span class=nc>AtomicInteger</span><span class=o>())</span>
+</span></span><span class=line><span class=cl>  <span class=k>if</span> <span class=o>(</span><span class=n>count</span><span class=o>.</span><span class=n>incrementAndGet</span><span class=o>()</span> <span class=o>&gt;</span> <span class=n>limit</span><span class=o>)</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=n>count</span><span class=o>.</span><span class=n>decrementAndGet</span><span class=o>()</span>
+</span></span><span class=line><span class=cl>    <span class=k>throw</span> <span class=nc>KyuubiSQLException</span><span class=o>(</span><span class=n>errorMsg</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>排在它前面、已经加过的 key 就留在那里了。而这个会话根本没开起来，
+<code>closeSession</code> 不会为它跑，那部分计数也就没人还。</p><p>于是有两条独立的锁死路径：</p><ul><li>被 <code>per.ipaddress</code> 拒掉的每一次连接，都会给这个用户的 <code>user</code> 和 <code>user:ipaddress</code>
+各留下一个计数；</li><li>被 <code>per.user</code> 拒掉的每一次连接，会给 <code>user:ipaddress</code> 留下一个计数。</li></ul><p>攒够了，同样是"用户没开会话却被拒在门外&rdquo;，一直拒到 Server 重启。
+这个在网关后面尤其明显：共享出口 IP 被打满的时候，每个还在尝试连接的用户
+都在悄悄消耗自己的额度。</p><p>上游把它记成了 KYUUBI #7802，
+&ldquo;Give back the counted keys when the session limiter rejects a session&rdquo;。
+修法是记下已经加过哪些 key，后面那个 key 拒绝时把前面的都还回去。</p><h3 id=53-缺陷三白名单用户把别人的额度减没了 class=headerLink><a href=#53-%e7%bc%ba%e9%99%b7%e4%b8%89%e7%99%bd%e5%90%8d%e5%8d%95%e7%94%a8%e6%88%b7%e6%8a%8a%e5%88%ab%e4%ba%ba%e7%9a%84%e9%a2%9d%e5%ba%a6%e5%87%8f%e6%b2%a1%e4%ba%86 class=header-mark></a>5.3 缺陷三：白名单用户把别人的额度减没了</h3><p>白名单用户的处理在 <code>increment</code> 里：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-9 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-server/src/main/scala/org/apache/kyuubi/session/SessionLimiter.scala
+</span></span></span><span class=line><span class=cl><span class=k>override</span> <span class=k>def</span> <span class=n>increment</span><span class=o>(</span><span class=n>userIpAddress</span><span class=k>:</span> <span class=kt>UserIpAddress</span><span class=o>)</span><span class=k>:</span> <span class=kt>Unit</span> <span class=o>=</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>user</span> <span class=k>=</span> <span class=n>userIpAddress</span><span class=o>.</span><span class=n>user</span>
+</span></span><span class=line><span class=cl>  <span class=o>...</span>
+</span></span><span class=line><span class=cl>  <span class=k>if</span> <span class=o>(!</span><span class=n>unlimitedUsers</span><span class=o>.</span><span class=n>contains</span><span class=o>(</span><span class=n>user</span><span class=o>))</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=k>super</span><span class=o>.</span><span class=n>increment</span><span class=o>(</span><span class=n>userIpAddress</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>白名单里的用户，<code>super.increment</code> 整个跳过——用户、IP、用户+IP 三个计数器一个都不加。</p><p>但 <code>decrement</code> 没有被重写，它不看白名单，照减不误：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-10 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>override</span> <span class=k>def</span> <span class=n>decrement</span><span class=o>(</span><span class=n>userIpAddress</span><span class=k>:</span> <span class=kt>UserIpAddress</span><span class=o>)</span><span class=k>:</span> <span class=kt>Unit</span> <span class=o>=</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>user</span> <span class=k>=</span> <span class=n>userIpAddress</span><span class=o>.</span><span class=n>user</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>ipAddress</span> <span class=k>=</span> <span class=n>userIpAddress</span><span class=o>.</span><span class=n>ipAddress</span>
+</span></span><span class=line><span class=cl>  <span class=k>if</span> <span class=o>(</span><span class=n>userLimit</span> <span class=o>&gt;</span> <span class=mi>0</span> <span class=o>&amp;&amp;</span> <span class=nc>StringUtils</span><span class=o>.</span><span class=n>isNotBlank</span><span class=o>(</span><span class=n>user</span><span class=o>))</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=n>decrLimitCount</span><span class=o>(</span><span class=n>user</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span>
+</span></span><span class=line><span class=cl>  <span class=k>if</span> <span class=o>(</span><span class=n>ipAddressLimit</span> <span class=o>&gt;</span> <span class=mi>0</span> <span class=o>&amp;&amp;</span> <span class=nc>StringUtils</span><span class=o>.</span><span class=n>isNotBlank</span><span class=o>(</span><span class=n>ipAddress</span><span class=o>))</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=n>decrLimitCount</span><span class=o>(</span><span class=n>ipAddress</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span>
+</span></span><span class=line><span class=cl>  <span class=o>...</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p>一个无限额用户关掉会话：用户计数被减（本来就没加，减到 0 停住，无害），
+但 IP 计数和用户+IP 计数也被减了（本来就没加）。于是<strong>同一个 IP 上其他用户的额度，
+被白名单用户"吃掉"了</strong>。</p><p>在网关后面（所有人共用一个出口 IP），白名单用户一多，
+IP 计数就长期被压在 0 附近，<code>kyuubi.server.limit.connections.per.ipaddress</code> 也就形同虚设。</p><p>这是 KYUUBI #7804（&ldquo;Give back the session limiter count only for a session that holds it&rdquo;）
+里列的第二条。</p><h3 id=54-缺陷四并发关闭同一个会话额度被减两次 class=headerLink><a href=#54-%e7%bc%ba%e9%99%b7%e5%9b%9b%e5%b9%b6%e5%8f%91%e5%85%b3%e9%97%ad%e5%90%8c%e4%b8%80%e4%b8%aa%e4%bc%9a%e8%af%9d%e9%a2%9d%e5%ba%a6%e8%a2%ab%e5%87%8f%e4%b8%a4%e6%ac%a1 class=header-mark></a>5.4 缺陷四：并发关闭同一个会话，额度被减两次</h3><p><code>closeSession</code> 是在 <code>finally</code> 里减计数的：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-11 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// kyuubi-server/src/main/scala/org/apache/kyuubi/session/KyuubiSessionManager.scala
+</span></span></span><span class=line><span class=cl><span class=k>override</span> <span class=k>def</span> <span class=n>closeSession</span><span class=o>(</span><span class=n>sessionHandle</span><span class=k>:</span> <span class=kt>SessionHandle</span><span class=o>)</span><span class=k>:</span> <span class=kt>Unit</span> <span class=o>=</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>val</span> <span class=n>session</span> <span class=k>=</span> <span class=n>getSession</span><span class=o>(</span><span class=n>sessionHandle</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=k>try</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=k>super</span><span class=o>.</span><span class=n>closeSession</span><span class=o>(</span><span class=n>sessionHandle</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span> <span class=k>finally</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>    <span class=n>session</span> <span class=k>match</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>      <span class=k>case</span> <span class=k>_:</span> <span class=kt>KyuubiBatchSession</span> <span class=o>=&gt;</span>
+</span></span><span class=line><span class=cl>        <span class=n>batchLimiter</span><span class=o>.</span><span class=n>foreach</span><span class=o>(</span><span class=k>_</span><span class=o>.</span><span class=n>decrement</span><span class=o>(</span><span class=nc>UserIpAddress</span><span class=o>(</span><span class=n>session</span><span class=o>.</span><span class=n>user</span><span class=o>,</span> <span class=n>session</span><span class=o>.</span><span class=n>ipAddress</span><span class=o>)))</span>
+</span></span><span class=line><span class=cl>      <span class=k>case</span> <span class=k>_</span> <span class=k>=&gt;</span>
+</span></span><span class=line><span class=cl>        <span class=n>limiter</span><span class=o>.</span><span class=n>foreach</span><span class=o>(</span><span class=k>_</span><span class=o>.</span><span class=n>decrement</span><span class=o>(</span><span class=nc>UserIpAddress</span><span class=o>(</span><span class=n>session</span><span class=o>.</span><span class=n>user</span><span class=o>,</span> <span class=n>session</span><span class=o>.</span><span class=n>ipAddress</span><span class=o>)))</span>
+</span></span><span class=line><span class=cl>    <span class=o>}</span>
+</span></span><span class=line><span class=cl>  <span class=o>}</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p><code>getSession</code> 拿到会话之后、真正从 <code>handleToSession</code> 里 remove 之前，有一个窗口。
+空闲会话检查器、引擎探活检查器、客户端自己，三个都可能同时去关同一个会话：
+两个都通过了 <code>getSession</code>，其中一个 remove 时拿到 null，抛 <code>Invalid SessionHandle</code>——
+但 <code>finally</code> 里的减法照样执行了。</p><p>结果是额度被多减一次，限额比配置的松。这条同样是 #7804 里列的。</p><h3 id=55-修到哪一步了 class=headerLink><a href=#55-%e4%bf%ae%e5%88%b0%e5%93%aa%e4%b8%80%e6%ad%a5%e4%ba%86 class=header-mark></a>5.5 修到哪一步了</h3><div class=table-wrapper><table><thead><tr><th>版本或分支</th><th>缺陷一 #7759</th><th>缺陷二 #7802</th><th>缺陷三、四 #7804</th></tr></thead><tbody><tr><td>v1.12.0（本文基线）</td><td>有</td><td>有</td><td>有</td></tr><tr><td>v1.13.0</td><td>已修</td><td>已修</td><td>有</td></tr><tr><td>master</td><td>已修</td><td>已修</td><td>已修</td></tr><tr><td>branch-1.12</td><td>已修</td><td>已修</td><td>已修</td></tr><tr><td>branch-1.13</td><td>已修</td><td>已修</td><td>已修</td></tr></tbody></table></div><p>三个补丁在 GitHub 上对应 apache/kyuubi 的 #7760、#7803、#7806，都已合入 master。
+截至目前最新的正式版本是 v1.13.0，它修掉了 #7759 和 #7802；
+#7804 已经在 master 和 1.12、1.13 维护分支上，但还没进任何正式版本。</p><p>修法的思路都一样：<strong>给额度一个明确的归属</strong>。</p><p><code>#7759</code> 的做法比较直接——在 <code>createSession</code> 里把会话包一层 try，
+构造失败就把 <code>openSession</code> 加的计数还回去。</p><p><code>#7802</code> 的做法是记下已经加过哪些 key，拒绝时把前面的都还回去。</p><p><code>#7804</code> 最彻底：它给会话加了一个 <code>AtomicBoolean</code> 标记，
+表示"这次连接确实被限额计过数"，只有带标记的会话在关闭时才归还额度；
+白名单用户因为压根没被计数，关闭时也不会再减。
+这个标记用 <code>getAndSet(false)</code> 取，所以多个线程同时关一个会话，也只会归还一次。</p><p><code>#7804</code> 的提交说明里还顺手记了一件事：限额被拒绝时抛的是一种新的
+<code>SessionLimiterRejectedException</code>，<code>openSession</code> 原样透传给客户端，
+既保留限额自己的报错文案，也不计入 <code>kyuubi.connection.failed</code>。</p><h3 id=56-四个缺陷的共同点 class=headerLink><a href=#56-%e5%9b%9b%e4%b8%aa%e7%bc%ba%e9%99%b7%e7%9a%84%e5%85%b1%e5%90%8c%e7%82%b9 class=header-mark></a>5.6 四个缺陷的共同点</h3><p>四个缺陷指向同一件事：<strong>计数器的归属没定义清楚</strong>。
+谁加了、谁该减、什么时候减，三者对不上。</p><p>这是并发控制里很典型的一类 bug——闸门本身没毛病，
+毛病出在闸门外面那几行负责加减计数的代码。
+Kyuubi 这段代码不长，却刚好踩在坑上。</p><h2 id=六想按人限并发得自己拼 class=headerLink><a href=#%e5%85%ad%e6%83%b3%e6%8c%89%e4%ba%ba%e9%99%90%e5%b9%b6%e5%8f%91%e5%be%97%e8%87%aa%e5%b7%b1%e6%8b%bc class=header-mark></a>六、想按人限并发，得自己拼</h2><p>把前面几节串起来，Kyuubi 原生能给的并发控制就这些：
+连接数上限、会话数上限、语句数上限（靠线程池间接实现），还有 Spark 侧的 pool 划分。
+<strong>&ldquo;每个用户最多同时跑 N 条语句"这件事，原生做不到。</strong></p><p>要做，得自己拼三块：Spark 的 FAIR 调度池、资源队列、引擎隔离。
+这三块的作用范围不一样，先把边界划清楚，再决定要不要开。</p><h3 id=61-fair-调度池怎么配 class=headerLink><a href=#61-fair-%e8%b0%83%e5%ba%a6%e6%b1%a0%e6%80%8e%e4%b9%88%e9%85%8d class=header-mark></a>6.1 FAIR 调度池：怎么配</h3><p>Kyuubi 侧只做一件事——把 pool 名字塞进 Spark 的 local property：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">scala</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-12 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=c1>// externals/kyuubi-spark-sql-engine/src/main/scala/org/apache/kyuubi/engine/spark/operation/
+</span></span></span><span class=line><span class=cl><span class=c1>// SparkOperation.scala
+</span></span></span><span class=line><span class=cl><span class=n>schedulerPool</span> <span class=k>match</span> <span class=o>{</span>
+</span></span><span class=line><span class=cl>  <span class=k>case</span> <span class=nc>Some</span><span class=o>(</span><span class=n>pool</span><span class=o>)</span> <span class=k>=&gt;</span>
+</span></span><span class=line><span class=cl>    <span class=n>spark</span><span class=o>.</span><span class=n>sparkContext</span><span class=o>.</span><span class=n>setLocalProperty</span><span class=o>(</span><span class=nc>SPARK_SCHEDULER_POOL_KEY</span><span class=o>,</span> <span class=n>pool</span><span class=o>)</span>
+</span></span><span class=line><span class=cl>  <span class=k>case</span> <span class=nc>None</span> <span class=k>=&gt;</span>
+</span></span><span class=line><span class=cl><span class=o>}</span></span></span></code></pre></div><p><code>SPARK_SCHEDULER_POOL_KEY</code> 是 <code>spark.scheduler.pool</code>，
+取值来自会话参数 <code>kyuubi.operation.scheduler.pool</code>。
+要让这套东西跑起来，三处得同时对上：</p><p><strong>引擎侧</strong>（引擎的 <code>conf</code> 里）：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">properties</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-13 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=na>spark.scheduler.mode</span> <span class=s>FAIR</span>
+</span></span><span class=line><span class=cl><span class=na>spark.scheduler.allocation.file</span> <span class=s>/path/to/fairscheduler.xml</span></span></span></code></pre></div><p><code>spark.scheduler.allocation.file</code> 不配的话，Spark 会去 classpath 上找
+<code>fairscheduler.xml</code>，一般就放在引擎的 <code>conf</code> 目录里。</p><p><strong>引擎侧</strong>（pool 的定义）：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">xml</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-14 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=cp>&lt;?xml version=&#34;1.0&#34;?&gt;</span>
+</span></span><span class=line><span class=cl><span class=nt>&lt;allocations&gt;</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&lt;pool</span> <span class=na>name=</span><span class=s>&#34;team_a&#34;</span><span class=nt>&gt;</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&lt;minShare&gt;</span>2<span class=nt>&lt;/minShare&gt;</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&lt;weight&gt;</span>1<span class=nt>&lt;/weight&gt;</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&lt;schedulingMode&gt;</span>FIFO<span class=nt>&lt;/schedulingMode&gt;</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&lt;/pool&gt;</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&lt;pool</span> <span class=na>name=</span><span class=s>&#34;team_b&#34;</span><span class=nt>&gt;</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&lt;minShare&gt;</span>4<span class=nt>&lt;/minShare&gt;</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&lt;weight&gt;</span>2<span class=nt>&lt;/weight&gt;</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&lt;schedulingMode&gt;</span>FIFO<span class=nt>&lt;/schedulingMode&gt;</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&lt;/pool&gt;</span>
+</span></span><span class=line><span class=cl><span class=nt>&lt;/allocations&gt;</span></span></span></code></pre></div><p>三个字段是 Spark 的 schema，语义都在 <code>FairSchedulableBuilder</code> 里：</p><div class=table-wrapper><table><thead><tr><th>字段</th><th>含义</th></tr></thead><tbody><tr><td><code>minShare</code></td><td>集群再忙也保证给这个 pool 的 core 数</td></tr><tr><td><code>weight</code></td><td>满足 minShare 之后，几个 pool 分剩余资源的权重</td></tr><tr><td><code>schedulingMode</code></td><td>pool 内部是 FIFO 还是 FAIR</td></tr></tbody></table></div><p><strong>会话侧</strong>（指定用哪个 pool）：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">sql</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-15 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>SET</span><span class=w> </span><span class=n>kyuubi</span><span class=p>.</span><span class=k>operation</span><span class=p>.</span><span class=n>scheduler</span><span class=p>.</span><span class=n>pool</span><span class=o>=</span><span class=n>team_a</span><span class=p>;</span></span></span></code></pre></div><p>这是会话参数，可以从 JDBC URL 传，也可以像上面这样在连接后用 <code>SET</code> 切。
+Kyuubi 自己的测试用例就是这么写的：先 <code>SET</code> 成 <code>p0</code> 跑一个长查询，
+再 <code>SET</code> 成 <code>p1</code> 跑另一个，验证后者不用等前者结束。</p><p>三个默认值行为要留意，它们都不报错：</p><ul><li><strong>没放 xml 文件</strong>：Spark 建一个叫 <code>default</code> 的池，<code>minShare=0</code>、<code>weight=1</code>，
+调度模式跟随 <code>spark.scheduler.mode</code>；</li><li><strong>pool 名字和 xml 对不上</strong>：Spark 动态建一个同名的新池，参数还是那三个默认值。
+看起来配置生效了，实际一点隔离都没拿到。Spark 自己的测试用例 <code>PoolSuite</code>
+里把这个行为写得很明白；</li><li><strong>不管怎样</strong>，Spark 最后都会保证存在一个 <code>default</code> 池。</li></ul><h3 id=62-fair-能管什么不能管什么 class=headerLink><a href=#62-fair-%e8%83%bd%e7%ae%a1%e4%bb%80%e4%b9%88%e4%b8%8d%e8%83%bd%e7%ae%a1%e4%bb%80%e4%b9%88 class=header-mark></a>6.2 FAIR 能管什么，不能管什么</h3><p>FAIR 调度管的是 <strong>task 级的资源分配</strong>：哪个 pool 先拿 core、每个 pool 分到多少。
+它不管 executor 数量、不管单个 job 内部的并行度，也不管队列和 namespace 那一层。</p><p>真正决定隔离效果的是<strong>引擎边界</strong>，不是 pool。
+Kyuubi 自己的文档把这件事说得很直接：</p><blockquote><p>Fair Scheduler Pools can only provide low isolation within a Spark application.</p></blockquote><blockquote><p>In essence, resource isolation such as CPU/memory/IO should be something that resource
+managers like YARN and Kubernetes should do. Doing logical isolation at the computing layer
+is unlikely to work well.</p></blockquote><p>——出自 Kyuubi 官方文档 <code>docs/overview/kyuubi_vs_thriftserver.md</code>。
+同一份文档给出的 Kyuubi 路线是"按租户隔离引擎&rdquo;：
+每个用户拿到属于自己的引擎，资源来自用户有权限的队列或 namespace。</p><p>社区里的分析口径跟官方一致：FAIR pool 解决的是公平调度，不是资源隔离。</p><p>所以"业界推荐 Kyuubi 开启 FAIR 吗"这个问题，答案是分层的：</p><ul><li><strong>拿 FAIR 当多租户隔离手段</strong>——官方文档没有这个推荐，官方明确说这条路不好走；</li><li><strong>拿 FAIR 治某个租户的大查询压住其他人</strong>——这是它该干的活，
+但前提是这些人的查询确实跑在同一个引擎里。</li></ul><p>而默认配置下，<code>kyuubi.engine.share.level</code> 是 <code>USER</code>：每个用户一个引擎，
+跨用户的隔离已经由引擎边界提供了，FAIR 的作用域只剩引擎内部。
+换句话说，<strong>默认配置下开 FAIR，多半是在解决一个不存在的问题</strong>。</p><p>值得开的两类场景：</p><ul><li><code>share level</code> 调到了 <code>GROUP</code> 或 <code>SERVER</code>，多个租户共用一个引擎，
+需要防止某个租户的大查询把引擎吃干；</li><li>保持 <code>USER</code> 级，但一个用户自己有几类负载（报表 ETL 和交互查询）互相挤占，
+想在引擎内部分开。</li></ul><p>不值得开的场景：保持默认的 <code>USER</code> 级，跨用户之间本来就不共享引擎，
+再配 FAIR 只会多一层需要维护的 xml。</p><h3 id=63-资源队列按人切集群资源 class=headerLink><a href=#63-%e8%b5%84%e6%ba%90%e9%98%9f%e5%88%97%e6%8c%89%e4%ba%ba%e5%88%87%e9%9b%86%e7%be%a4%e8%b5%84%e6%ba%90 class=header-mark></a>6.3 资源队列：按人切集群资源</h3><p>YARN 队列、K8s ResourceQuota，这是集群侧的事。
+Kyuubi 这一层能做的只是把 <code>spark.yarn.queue</code> 之类的配置透传给引擎。</p><p>按 Kyuubi 官方文档的说法，这一层才是资源隔离该待的地方。</p><h3 id=64-引擎隔离让按人有落点 class=headerLink><a href=#64-%e5%bc%95%e6%93%8e%e9%9a%94%e7%a6%bb%e8%ae%a9%e6%8c%89%e4%ba%ba%e6%9c%89%e8%90%bd%e7%82%b9 class=header-mark></a>6.4 引擎隔离：让"按人"有落点</h3><p><code>kyuubi.engine.share.level</code> 决定谁共用一个引擎（03 篇），五档从
+<code>CONNECTION</code>（一连接一引擎）到 <code>SERVER</code>（全集群一个引擎），
+隔离程度递减，复用程度递增，默认是 <code>USER</code>。</p><p>共享级别越低，隔离越好，但引擎数越多。
+这跟并发控制是一对权衡：<strong>隔离了，同样的集群资源能承载的并发总数反而下降</strong>。</p><h3 id=65-三块怎么配 class=headerLink><a href=#65-%e4%b8%89%e5%9d%97%e6%80%8e%e4%b9%88%e9%85%8d class=header-mark></a>6.5 三块怎么配</h3><div class=table-wrapper><table><thead><tr><th>想要的效果</th><th>靠哪一块</th></tr></thead><tbody><tr><td>一个用户最多开 N 个会话</td><td>Kyuubi 的连接限额（原生）</td></tr><tr><td>一个用户在引擎内最多占 N 个 core</td><td>FAIR 调度池</td></tr><tr><td>一个部门独占一部分集群资源</td><td>YARN 队列 / K8s ResourceQuota</td></tr><tr><td>一个用户的数据别人看不见</td><td>引擎隔离（share level）+ 权限</td></tr></tbody></table></div><h2 id=七卡在哪一层 class=headerLink><a href=#%e4%b8%83%e5%8d%a1%e5%9c%a8%e5%93%aa%e4%b8%80%e5%b1%82 class=header-mark></a>七、卡在哪一层</h2><p>排查并发问题，先看三个指标，它们分别对应三道闸门：</p><div class=table-wrapper><table><thead><tr><th>指标</th><th>对应闸门</th><th>说明什么</th></tr></thead><tbody><tr><td><code>kyuubi.exec.pool.threads.active</code></td><td>执行线程池</td><td>长期贴着上限，Server 侧线程不够用</td></tr><tr><td><code>kyuubi.exec.pool.work_queue.size</code></td><td>执行线程池</td><td>长期不为零，有任务在排队</td></tr><tr><td><code>kyuubi.engine.startup.permit.waiting</code></td><td>启动许可</td><td>有线程在等许可，引擎起得慢</td></tr></tbody></table></div><p>然后按报错信息定位到具体哪一层：</p><ol><li>报 <code>Connection limit per user reached</code>——连接闸门，跟线程池无关；</li><li>报 <code>query rejected</code>——execPool 满了，看错误来自 Server 侧还是引擎侧；</li><li>报 <code>Timeout ... acquires a permit</code>——启动许可，注意它和"引擎启动超时"是同一句模板；</li><li>什么都不报，只是慢——到 Spark 层去看排队。</li></ol><p>第 2 条有个坑：Server 侧的拒绝发生在语句已经发给引擎之后（3.1 节），
+所以在 Spark UI 上找到对应的 job 还活着，是正常现象，不是看错了。</p><h2 id=结语 class=headerLink><a href=#%e7%bb%93%e8%af%ad class=header-mark></a>结语</h2><blockquote><p><strong>Kyuubi 的并发控制是四道闸门、三种背压策略，而闸门里的计数器在 v1.12.0 里并不可靠。</strong></p></blockquote><p>如果只能带走三句话：</p><ol><li><strong>Kyuubi 基本不排队。</strong> 线程池满了就是失败，重试只会让集群多干一份活。</li><li><strong>限额是每实例的。</strong> 多台 Server 的配额要自己乘，全局限额得靠网关或者引擎侧。</li><li><strong>计数器必须有明确的归属。</strong> v1.12.0 的四个缺陷全都出在"谁加了、谁该减"没对上，
+v1.13.0 修掉了前两个，#7804 修掉的两个已经在 master 和 1.12、1.13 维护分支上，
+但还没进任何正式发布版本。</li></ol><h2 id=源码坐标 class=headerLink><a href=#%e6%ba%90%e7%a0%81%e5%9d%90%e6%a0%87 class=header-mark></a>源码坐标</h2><div class=table-wrapper><table><thead><tr><th>位置</th><th>内容</th></tr></thead><tbody><tr><td><code>kyuubi-common/.../config/KyuubiConf.scala:3477</code></td><td>三个连接限额配置项</td></tr><tr><td><code>kyuubi-common/.../config/KyuubiConf.scala:4224</code></td><td><code>kyuubi.server.limit.engine.startup</code></td></tr><tr><td><code>kyuubi-common/.../config/KyuubiConf.scala:2739</code></td><td><code>kyuubi.operation.scheduler.pool</code></td></tr><tr><td><code>kyuubi-common/.../config/KyuubiConf.scala:2578</code></td><td><code>kyuubi.engine.share.level</code>（默认 <code>USER</code>）</td></tr><tr><td><code>kyuubi-server/.../session/SessionLimiter.scala</code></td><td>三个计数器与名单逻辑</td></tr><tr><td><code>kyuubi-server/.../session/KyuubiSessionManager.scala:115</code></td><td><code>openSession</code> 里先加计数</td></tr><tr><td><code>kyuubi-server/.../session/KyuubiSessionManager.scala:135</code></td><td><code>closeSession</code> 里归还计数</td></tr><tr><td><code>kyuubi-server/.../engine/EngineRef.scala:274</code></td><td>启动许可的 <code>tryAcquire</code></td></tr><tr><td><code>kyuubi-server/.../operation/ExecuteStatement.scala</code></td><td>先转发语句，再提交轮询任务</td></tr><tr><td><code>kyuubi-server/.../operation/LaunchEngine.scala</code></td><td>引擎启动同样占用 execPool</td></tr><tr><td><code>kyuubi-common/.../util/ThreadUtils.scala:40</code></td><td>有界队列线程池</td></tr><tr><td><code>externals/kyuubi-spark-sql-engine/.../SparkOperation.scala:124</code></td><td><code>schedulerPool</code> 的读取与设置</td></tr><tr><td><code>externals/kyuubi-spark-sql-engine/.../KyuubiSparkUtil.scala:38</code></td><td><code>spark.scheduler.pool</code> 的常量</td></tr></tbody></table></div><h2 id=参考资料 class=headerLink><a href=#%e5%8f%82%e8%80%83%e8%b5%84%e6%96%99 class=header-mark></a>参考资料</h2><ul><li>Apache Kyuubi 源码 <code>v1.12.0</code>（commit <code>bca17a7b</code>）</li><li><a href=https://issues.apache.org/jira/browse/KYUUBI-7759 target=_blank rel="noopener noreferrer">KYUUBI #7759：Reduce the connection limit count when session creation fails</a></li><li><a href=https://issues.apache.org/jira/browse/KYUUBI-7802 target=_blank rel="noopener noreferrer">KYUUBI #7802：Give back the counted keys when the session limiter rejects a session</a></li><li><a href=https://issues.apache.org/jira/browse/KYUUBI-7804 target=_blank rel="noopener noreferrer">KYUUBI #7804：Give back the session limiter count only for a session that holds it</a></li><li>Kyuubi 官方文档 <code>docs/overview/kyuubi_vs_thriftserver.md</code>（资源隔离那一节的原话）</li><li>Apache Spark <code>PoolSuite</code>（FAIR 调度池的行为定义）</li></ul></div><h2>相关内容</h2><div class=related-container><div class=related-item-container><div class=related-image><a href=/posts/2026/12/63080123/><img src=/feature-images/monitor.webp alt="并发上限到底由谁决定？这一篇把 Kyuubi 的并发控制拆成四道闸门、三种背压策略，再把 v1.12.0 里连接限额的四个缺陷挖出来——它们会让限额悄悄失效，或者把一个没开任何会话的用户永远锁在门外。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/63080123/>DAGScheduler 怎么调度：一个 Action 之后的线程、Stage 状态机与失败重试</a></h2></div><div class=related-item-container><div class=related-image><a href=/posts/2026/12/b50f7cab/><img src=/feature-images/concurrency.webp alt="并发上限到底由谁决定？这一篇把 Kyuubi 的并发控制拆成四道闸门、三种背压策略，再把 v1.12.0 里连接限额的四个缺陷挖出来——它们会让限额悄悄失效，或者把一个没开任何会话的用户永远锁在门外。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/b50f7cab/>Stage 与 Task 怎么活：三层生命周期、attempt 与失败重试</a></h2></div><div class=related-item-container><div class=related-image><a href=/posts/2026/12/49a596c4/><img src=/feature-images/design.webp alt="并发上限到底由谁决定？这一篇把 Kyuubi 的并发控制拆成四道闸门、三种背压策略，再把 v1.12.0 里连接限额的四个缺陷挖出来——它们会让限额悄悄失效，或者把一个没开任何会话的用户永远锁在门外。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/49a596c4/>Stage 是怎么切出来的：依赖模型与判定规则</a></h2></div><div class=related-item-container><div class=related-image><a href=/posts/2026/12/3f7ca87d/><img src=/feature-images/spark.webp alt="并发上限到底由谁决定？这一篇把 Kyuubi 的并发控制拆成四道闸门、三种背压策略，再把 v1.12.0 里连接限额的四个缺陷挖出来——它们会让限额悄悄失效，或者把一个没开任何会话的用户永远锁在门外。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/3f7ca87d/>Kyuubi 源码分析 07：Spark Engine 内部</a></h2></div><div class=related-item-container><div class=related-image><a href=/posts/2026/12/c4bb4c7d/><img src=/feature-images/distribute.webp alt="并发上限到底由谁决定？这一篇把 Kyuubi 的并发控制拆成四道闸门、三种背压策略，再把 v1.12.0 里连接限额的四个缺陷挖出来——它们会让限额悄悄失效，或者把一个没开任何会话的用户永远锁在门外。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/12/c4bb4c7d/>Job 是怎么来的：一个 Action 如何变成 Job</a></h2></div></div><div class="sponsor tw:print:hidden"><div class=sponsor-avatar></div><p class=sponsor-bio><em>如果你觉得这篇文章对你有所帮助，请我一杯咖啡吧~</em></p><div class=sponsor-custom><div style=display:flex;justify-content:center;gap:30px><div style=text-align:center><img src=/images/weixinpay.webp alt=微信支付 style=width:200px;height:auto;border-radius:8px><span style=display:block;margin-top:10px;font-size:14px;color:#666>微信支付</span></div><div style=text-align:center><img src=/images/alpay.webp alt=支付宝 style=width:200px;height:auto;border-radius:8px><span style=display:block;margin-top:10px;font-size:14px;color:#666>支付宝</span></div></div></div></div><div class=post-footer id=post-footer><div class=post-info><div class=post-info-line><div class=post-info-mod><span>更新于 2026-12-22</span></div><div class=post-info-license></div></div><div class="post-info-line tw:print:hidden!"><div class=post-info-md></div><div class=post-info-share><button title="分享到 Instapaper" data-sharer=instapaper data-url=http://www.victorchu.info/posts/2026/12/e07b7039/ data-title="Kyuubi 源码分析 08：并发控制" data-description="并发上限到底由谁决定？这一篇把 Kyuubi 的并发控制拆成四道闸门、三种背压策略，再把 v1.12.0 里连接限额的四个缺陷挖出来——它们会让限额悄悄失效，或者把一个没开任何会话的用户永远锁在门外。"><svg class="icon" role="img" viewBox="0 0 24 24"><title>Instapaper</title><path d="M14.766 20.259c0 1.819.271 2.089 2.934 2.292V24H6.301v-1.449c2.666-.203 2.934-.473 2.934-2.292V3.708c0-1.784-.27-2.089-2.934-2.292V0h11.398v1.416c-2.662.203-2.934.506-2.934 2.292v16.551z"/></svg></button><button title="分享到 Pocket" data-sharer=pocket data-url=http://www.victorchu.info/posts/2026/12/e07b7039/><svg class="icon" viewBox="0 0 448 512"><path d="M407.6 64h-367C18.5 64 0 82.5.0 104.6v135.2C0 364.5 99.7 464 224.2 464c124 0 223.8-99.5 223.8-224.2V104.6c0-22.4-17.7-40.6-40.4-40.6zm-162 268.5c-12.4 11.8-31.4 11.1-42.4.0C89.5 223.6 88.3 227.4 88.3 209.3c0-16.9 13.8-30.7 30.7-30.7 17 0 16.1 3.8 105.2 89.3 90.6-86.9 88.6-89.3 105.5-89.3 16.9.0 30.7 13.8 30.7 30.7.0 17.8-2.9 15.7-114.8 123.2z"/></svg></button><button title="分享到 Flipboard" data-sharer=flipboard data-url=http://www.victorchu.info/posts/2026/12/e07b7039/ data-title="Kyuubi 源码分析 08：并发控制"><svg class="icon" viewBox="0 0 448 512"><path d="M0 32v448h448V32H0zm358.4 179.2h-89.6v89.6h-89.6v89.6H89.6V121.6h268.8v89.6z"/></svg></button><button title="分享到 微博" data-sharer=weibo data-url=http://www.victorchu.info/posts/2026/12/e07b7039/ data-title="Kyuubi 源码分析 08：并发控制" data-image=/feature-images/concurrency.webp><svg class="icon" viewBox="0 0 512 512"><path d="M407 177.6c7.6-24-13.4-46.8-37.4-41.7-22 4.8-28.8-28.1-7.1-32.8 50.1-10.9 92.3 37.1 76.5 84.8-6.8 21.2-38.8 10.8-32-10.3zM214.8 446.7C108.5 446.7.0 395.3.0 310.4c0-44.3 28-95.4 76.3-143.7C176 67 279.5 65.8 249.9 161c-4 13.1 12.3 5.7 12.3 6 79.5-33.6 140.5-16.8 114 51.4-3.7 9.4 1.1 10.9 8.3 13.1 135.7 42.3 34.8 215.2-169.7 215.2zm143.7-146.3c-5.4-55.7-78.5-94-163.4-85.7-84.8 8.6-148.8 60.3-143.4 116s78.5 94 163.4 85.7c84.8-8.6 148.8-60.3 143.4-116zM347.9 35.1c-25.9 5.6-16.8 43.7 8.3 38.3 72.3-15.2 134.8 52.8 111.7 124-7.4 24.2 29.1 37 37.4 12 31.9-99.8-55.1-195.9-157.4-174.3zm-78.5 311c-17.1 38.8-66.8 60-109.1 46.3-40.8-13.1-58-53.4-40.3-89.7 17.7-35.4 63.1-55.4 103.4-45.1 42 10.8 63.1 50.2 46 88.5zm-86.3-30c-12.9-5.4-30 .3-38 12.9-8.3 12.9-4.3 28 8.6 34 13.1 6 30.8.3 39.1-12.9 8-13.1 3.7-28.3-9.7-34zm32.6-13.4c-5.1-1.7-11.4.6-14.3 5.4-2.9 5.1-1.4 10.6 3.7 12.9 5.1 2 11.7-.3 14.6-5.4 2.8-5.2 1.1-10.9-4-12.9z"/></svg></button><button title="分享到 Evernote" data-sharer=evernote data-url=http://www.victorchu.info/posts/2026/12/e07b7039/ data-title="Kyuubi 源码分析 08：并发控制"><svg class="icon" viewBox="0 0 384 512"><path d="M120.82 132.21c1.6 22.31-17.55 21.59-21.61 21.59-68.93.0-73.64-1-83.58 3.34-.56.22-.74.0-.37-.37L123.79 46.45c.38-.37.6-.22.38.37-4.35 9.99-3.35 15.09-3.35 85.39zm79 308c-14.68-37.08 13-76.93 52.52-76.62 17.49.0 22.6 23.21 7.95 31.42-6.19 3.3-24.95 1.74-25.14 19.2-.05 17.09 19.67 25 31.2 24.89A45.64 45.64.0 00312 393.45v-.08c0-11.63-7.79-47.22-47.54-55.34-7.72-1.54-65-6.35-68.35-50.52-3.74 16.93-17.4 63.49-43.11 69.09-8.74 1.94-69.68 7.64-112.92-36.77.0.0-18.57-15.23-28.23-57.95-3.38-15.75-9.28-39.7-11.14-62 0-18 11.14-30.45 25.07-32.2 81 0 90 2.32 101-7.8 9.82-9.24 7.8-15.5 7.8-102.78 1-8.3 7.79-30.81 53.41-24.14 6 .86 31.91 4.18 37.48 30.64l64.26 11.15c20.43 3.71 70.94 7 80.6 57.94 22.66 121.09 8.91 238.46 7.8 238.46C362.15 485.53 267.06 480 267.06 480c-18.95-.23-54.25-9.4-67.27-39.83zm80.94-204.84c-1 1.92-2.2 6 .85 7 14.09 4.93 39.75 6.84 45.88 5.53 3.11-.25 3.05-4.43 2.48-6.65-3.53-21.85-40.83-26.5-49.24-5.92z"/></svg></button></div></div></div><div class=post-info-more><div class=post-tags><svg class="icon" viewBox="0 0 640 512"><path d="M497.941 225.941 286.059 14.059A48 48 0 00252.118.0H48C21.49.0.0 21.49.0 48v204.118a48 48 0 0014.059 33.941l211.882 211.882c18.744 18.745 49.136 18.746 67.882.0l204.118-204.118c18.745-18.745 18.745-49.137.0-67.882zM112 160c-26.51.0-48-21.49-48-48s21.49-48 48-48 48 21.49 48 48-21.49 48-48 48zm513.941 133.823L421.823 497.941c-18.745 18.745-49.137 18.745-67.882.0l-.36-.36L527.64 323.522c16.999-16.999 26.36-39.6 26.36-63.64s-9.362-46.641-26.36-63.64L331.397.0h48.721a48 48 0 0133.941 14.059l211.882 211.882c18.745 18.745 18.745 49.137.0 67.882z"/></svg>&nbsp;<a href=/tags/kyuubi/>Kyuubi</a>,&nbsp;<a href=/tags/big-data/>Big Data</a>,&nbsp;<a href=/tags/sql/>SQL</a></div><div class=tw:print:hidden!><span><button class="tw:text-fgColor-link-muted tw:hover:text-fgColor-link-muted-hover" onclick=window.history.back()>返回</button></span>&nbsp;|&nbsp;<span><a href=/>主页</a></span></div></div><div class="post-nav tw:print:hidden"><a href=/posts/2026/12/b50f7cab/ class=prev rel=prev title="Stage 与 Task 怎么活：三层生命周期、attempt 与失败重试"><svg class="icon" viewBox="0 0 256 512"><path d="M31.7 239l136-136c9.4-9.4 24.6-9.4 33.9.0l22.6 22.6c9.4 9.4 9.4 24.6.0 33.9L127.9 256l96.4 96.4c9.4 9.4 9.4 24.6.0 33.9L201.7 409c-9.4 9.4-24.6 9.4-33.9.0l-136-136c-9.5-9.4-9.5-24.6-.1-34z"/></svg>Stage 与 Task 怎么活：三层生命周期、attempt 与失败重试</a>
+<a href=/posts/2026/12/63080123/ class=next rel=next title="DAGScheduler 怎么调度：一个 Action 之后的线程、Stage 状态机与失败重试">DAGScheduler 怎么调度：一个 Action 之后的线程、Stage 状态机与失败重试<svg class="icon" viewBox="0 0 256 512"><path d="M224.3 273l-136 136c-9.4 9.4-24.6 9.4-33.9.0l-22.6-22.6c-9.4-9.4-9.4-24.6.0-33.9l96.4-96.4-96.4-96.4c-9.4-9.4-9.4-24.6.0-33.9L54.3 103c9.4-9.4 24.6-9.4 33.9.0l136 136c9.5 9.4 9.5 24.6.1 34z"/></svg></a></div></div><div id=comments class="tw:print:hidden! tw:pt-32 tw:pb-8"><div id=giscus></div><noscript>Please enable JavaScript to view the comments powered by <a href=https://giscus.app/>giscus</a>.</noscript></div></article></main><footer class=footer><div class=footer-container><div class=footer-line>由 <a href=https://gohugo.io/ target=_blank rel="noopener noreferrer" title="Hugo 0.171.0">Hugo</a> 强力驱动&nbsp;|&nbsp;本网站由<a href=https://pages.cloudflare.com/ rel=noopener target=_blank>Cloudflare Pages</a>提供 CDN加速/云存储服务&nbsp;|&nbsp;主题 - <a href=https://github.com/HEIGE-PCloud/DoIt target=_blank rel="noopener noreferrer" title="DoIt 1.0.2"><svg class="icon" viewBox="0 0 576 512"><path d="M402.3 344.9l32-32c5-5 13.7-1.5 13.7 5.7V464c0 26.5-21.5 48-48 48H48c-26.5.0-48-21.5-48-48V112c0-26.5 21.5-48 48-48h273.5c7.1.0 10.7 8.6 5.7 13.7l-32 32c-1.5 1.5-3.5 2.3-5.7 2.3H48v352h352V350.5c0-2.1.8-4.1 2.3-5.6zm156.6-201.8L296.3 405.7l-90.4 10c-26.2 2.9-48.5-19.2-45.6-45.6l10-90.4L432.9 17.1c22.9-22.9 59.9-22.9 82.7.0l43.2 43.2c22.9 22.9 22.9 60 .1 82.8zM460.1 174 402 115.9 216.2 301.8l-7.3 65.3 65.3-7.3L460.1 174zm64.8-79.7-43.2-43.2c-4.1-4.1-10.8-4.1-14.8.0L436 82l58.1 58.1 30.9-30.9c4-4.2 4-10.8-.1-14.9z"/></svg> DoIt</a></div><div class=footer-line><svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119.033 8 8 119.033 8 256s111.033 248 248 248 248-111.033 248-248S392.967 8 256 8zm0 448c-110.532.0-2e2-89.451-2e2-2e2.0-110.531 89.451-2e2 2e2-2e2 110.532.0 2e2 89.451 2e2 2e2.0 110.532-89.451 2e2-2e2 2e2zm107.351-101.064c-9.614 9.712-45.53 41.396-104.065 41.396-82.43.0-140.484-61.425-140.484-141.567.0-79.152 60.275-139.401 139.762-139.401 55.531.0 88.738 26.62 97.593 34.779a11.965 11.965.0 011.936 15.322l-18.155 28.113c-3.841 5.95-11.966 7.282-17.499 2.921-8.595-6.776-31.814-22.538-61.708-22.538-48.303.0-77.916 35.33-77.916 80.082.0 41.589 26.888 83.692 78.277 83.692 32.657.0 56.843-19.039 65.726-27.225 5.27-4.857 13.596-4.039 17.82 1.738l19.865 27.17a11.947 11.947.0 01-1.152 15.518z"/></svg>2016 - 2026<span class=author>&nbsp;<a href=/ target=_blank rel="noopener noreferrer">victorchutian</a></span>&nbsp;|&nbsp;<span class=license><a rel="license external nofollow noopener noreferrer" href=https://creativecommons.org/licenses/by-nc/4.0/ target=_blank>CC BY-NC 4.0</a></span><span class=icp-splitter>&nbsp;|&nbsp;</span><br class=icp-br><span class=icp><a href=https://beian.miit.gov.cn/ rel=noopener target=_blank>浙 ICP 备 18037908 号 - 1 </a></span><span class=icp-splitter>&nbsp;|&nbsp;</span><span class=icp><img src=/images/gongan.webp alt style=display:inline-block;vertical-align:middle><a href="https://beian.mps.gov.cn/#/query/webSearch?code=33010902002043" rel=noopener target=_blank>浙公网安备 33010902002043 号</a></span></div><div class=footer-line><script async src=https://busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js></script><span class=post-meta-item id=busuanzi_container_site_pv style=display:inline><span class=post-meta-item-icon><svg class="icon" viewBox="0 0 576 512"><path d="M288 144a110.94 110.94.0 00-31.24 5 55.4 55.4.0 017.24 27 56 56 0 01-56 56 55.4 55.4.0 01-27-7.24A111.71 111.71.0 10288 144zm284.52 97.4C518.29 135.59 410.93 64 288 64S57.68 135.64 3.48 241.41a32.35 32.35.0 000 29.19C57.71 376.41 165.07 448 288 448s230.32-71.64 284.52-177.41a32.35 32.35.0 000-29.19zM288 4e2c-98.65.0-189.09-55-237.93-144C98.91 167 189.34 112 288 112s189.09 55 237.93 144C477.1 345 386.66 4e2 288 4e2z"/></svg></span>
+<span class=site-pv title=总访问量><span id=busuanzi_value_site_pv></span></span></span></div><div class=footer-line></div></div></footer><div class="tw:print:hidden! tw:flex tw:flex-col tw:fixed tw:right-4 tw:bottom-4 tw:gap-2"><a href=#back-to-top id=back-to-top-button class="tw:transition-opacity tw:opacity-0 tw:block tw:bg-bgColor-secondary tw:rounded-full" style=padding:.6rem;line-height:1.3rem;font-size:1rem title=回到顶部><svg class="icon" viewBox="0 0 448 512"><path d="M34.9 289.5l-22.2-22.2c-9.4-9.4-9.4-24.6.0-33.9L207 39c9.4-9.4 24.6-9.4 33.9.0l194.3 194.3c9.4 9.4 9.4 24.6.0 33.9L413 289.4c-9.5 9.5-25 9.3-34.3-.4L264 168.6V456c0 13.3-10.7 24-24 24h-32c-13.3.0-24-10.7-24-24V168.6L69.2 289.1c-9.3 9.8-24.8 10-34.3.4z"/></svg>
+</a><button id=toc-drawer-button class="tw:block tw:bg-bgColor-secondary tw:rounded-full tw:md:hidden" style=padding:.6rem;line-height:1.3rem;font-size:1rem>
+<svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg>
+</button><a href=#comments id=view-comments class="tw:block tw:bg-bgColor-secondary tw:rounded-full" style=padding:.6rem;line-height:1.3rem;font-size:1rem title=查看评论>
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 32C114.6 32 0 125.1.0 240c0 49.6 21.4 95 57 130.7C44.5 421.1 2.7 466 2.2 466.5c-2.2 2.3-2.8 5.7-1.5 8.7S4.8 480 8 480c66.3.0 116-31.8 140.6-51.4 32.7 12.3 69 19.4 107.4 19.4 141.4.0 256-93.1 256-208S397.4 32 256 32z"/></svg></a></div><script type=module>
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+    mermaid.initialize({ startOnLoad: true, theme: (window.theme === 'dark' ? 'dark' : 'default') });
+</script><link rel=stylesheet href=/lib/katex/katex.min.91de51b2a3c53578693b4aaa70414d37.css integrity="md5-kd5RsqPFNXhpO0qqcEFNNw=="><link rel=preload as=style onload='this.onload=null,this.rel="stylesheet"' href=/lib/katex/copy-tex.min.727189e34fc67f1c2e7020d67aada5dc.css integrity="md5-cnGJ40/GfxwucCDWeq2l3A=="><noscript><link rel=stylesheet href=/lib/katex/copy-tex.min.727189e34fc67f1c2e7020d67aada5dc.css integrity="md5-cnGJ40/GfxwucCDWeq2l3A=="></noscript><script>window.config={"algoliasearch.min.js":"/lib/algoliasearch/algoliasearch-lite.umd.min.js","autocomplete.min.js":"/lib/autocomplete/autocomplete.min.js",comment:{giscus:{darkTheme:"catppuccin_frappe",dataCategory:"Announcements",dataCategoryId:"DIC_kwDORI9uYs4C15sc",dataEmitMetadata:"0",dataInputPosition:"top",dataLang:"zh-CN",dataLoading:"lazy",dataMapping:"pathname",dataReactionsEnabled:"1",dataRepo:"chutian0610/blog-comment",dataRepoId:"R_kgDORI9uYg",dataStrict:"0",lightTheme:"catppuccin_latte"}},data:{"desktop-header-typeit":"Victor's Code Journey","mobile-header-typeit":"Victor's Code Journey"},math:{delimiters:[{display:!0,left:"$$",right:"$$"},{display:!1,left:"$",right:"$"}],strict:!1},search:{algoliaAppID:"X9UOD4FSUP",algoliaIndex:"hugo",algoliaSearchKey:"fa32db1f02073025c69da8ebad0a6aa6",highlightTag:"em",maxResultLength:10,noResultsFound:"没有找到结果",snippetLength:50,type:"algolia"},sharerjs:!0,typeit:{cursorChar:null,cursorSpeed:null,data:{"desktop-header-typeit":["desktop-header-typeit"],"mobile-header-typeit":["mobile-header-typeit"]},duration:null,speed:null}}</script><script src=/lib/sharer/sharer.min.b834cfb885a9d1d9cc75ca8215372179.js integrity="md5-uDTPuIWp0dnMdcqCFTcheQ=="></script><script src=/lib/typeit/typeit.min.4297640b5eb76c2398632d6ec76a9f01.js integrity="md5-QpdkC163bCOYYy1ux2qfAQ=="></script><script src=/lib/katex/katex.min.45b33a9a36cb61ee90ff56f18e6cd422.js integrity="md5-RbM6mjbLYe6Q/1bxjmzUIg==" defer></script><script src=/lib/katex/auto-render.min.2499f8f84f6a72af275029af0206a56b.js integrity="md5-JJn4+E9qcq8nUCmvAgalaw==" defer></script><script src=/lib/katex/copy-tex.min.a0fd9fa48b9c1d387d2d59e0ddfadee1.js integrity="md5-oP2fpIucHTh9LVng3fre4Q==" defer></script><script src=/lib/katex/mhchem.min.0dafd1efdb3e2ee74d40d34ad711e1c3.js integrity="md5-Da/R79s+LudNQNNK1xHhww==" defer></script><script src=/js/katex.min.fe553ffa3b198412a148ec69e7a0879f.js integrity="md5-/lU/+jsZhBKhSOxp56CHnw==" defer></script><script src=/js/theme.min.e5b0e30da2a9e7865d1031d0694f0720.js integrity="md5-5bDjDaKp54ZdEDHQaU8HIA==" defer></script><script src=/js/giscus.min.0a8d3dd523c6e5ceba801eb2d1638101.js integrity="md5-Co091SPG5c66gB6y0WOBAQ==" defer></script><script type=speculationrules>
+  {
+    "prerender": [
+      {
+        "where": { "href_matches": "/*" },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+</script></body></html>
