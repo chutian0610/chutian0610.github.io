@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="330" viewBox="0 0 780 330" role="img" aria-label="步进器的存储位链：每个 M 有两个输入，i 收数据并沿链往后传，s 是 set 位，奇数编号接 not clk、偶数编号接 clk；每个 M 的输出向上抽头，接去产生 step 信号的与门">
+  <title>步进器的存储位链：i 传数据，s 接时钟</title>
+  <defs>
+    <marker id="sc-arrow" markerWidth="10" markerHeight="10" refX="8.5" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0.8 L9,5 L0,9.2 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+    <!-- 顶部汇流：每个 M 的输出向上抽头 -->
+    <path d="M252,135 L252,66"/>
+    <path d="M362,135 L362,66"/>
+    <path d="M472,135 L472,66"/>
+    <path d="M582,135 L582,66"/>
+    <path d="M252,66 L690,66" marker-end="url(#sc-arrow)"/>
+
+    <!-- 常高 on -->
+    <rect x="30" y="118" width="88" height="34" rx="6"/>
+    <path d="M118,135 L176,135" marker-end="url(#sc-arrow)"/>
+
+    <!-- 四个存储位 -->
+    <rect x="180" y="110" width="72" height="90" rx="6"/>
+    <rect x="290" y="110" width="72" height="90" rx="6"/>
+    <rect x="400" y="110" width="72" height="90" rx="6"/>
+    <rect x="510" y="110" width="72" height="90" rx="6"/>
+
+    <!-- 链：输出接下一个的 i -->
+    <path d="M252,135 L286,135" marker-end="url(#sc-arrow)"/>
+    <path d="M362,135 L396,135" marker-end="url(#sc-arrow)"/>
+    <path d="M472,135 L506,135" marker-end="url(#sc-arrow)"/>
+    <path d="M582,135 L640,135" marker-end="url(#sc-arrow)"/>
+
+    <!-- clk -> NOT -> not clk -->
+    <path d="M44,300 L44,245 L76,245"/>
+    <path d="M76,234 L76,256 L106,245 Z"/>
+    <circle cx="111" cy="245" r="5"/>
+    <path d="M116,245 L650,245"/>
+    <path d="M44,300 L650,300"/>
+
+    <!-- s 端接线：奇数接 not clk，偶数接 clk（clk 那两根跨过 not clk） -->
+    <path d="M172,245 L172,175 L180,175"/>
+    <path d="M392,245 L392,175 L400,175"/>
+    <path d="M282,300 L282,255 A5,5 0 0 1 282,235 L282,175 L290,175"/>
+    <path d="M502,300 L502,255 A5,5 0 0 1 502,235 L502,175 L510,175"/>
+  </g>
+
+  <g fill="currentColor">
+    <circle cx="252" cy="66" r="2.6"/>
+    <circle cx="362" cy="66" r="2.6"/>
+    <circle cx="472" cy="66" r="2.6"/>
+    <circle cx="582" cy="66" r="2.6"/>
+    <circle cx="44" cy="300" r="2.6"/>
+    <circle cx="172" cy="245" r="2.6"/>
+    <circle cx="392" cy="245" r="2.6"/>
+    <circle cx="282" cy="300" r="2.6"/>
+    <circle cx="502" cy="300" r="2.6"/>
+  </g>
+
+  <g fill="currentColor" font-family="Helvetica, Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+    <text x="252" y="46" font-size="15">每个 M 的输出向上抽头，接去产生 step 信号的与门</text>
+
+    <text x="74" y="140" text-anchor="middle" font-size="15">常高 on</text>
+    <text x="216" y="163" text-anchor="middle" font-size="18">M1</text>
+    <text x="326" y="163" text-anchor="middle" font-size="18">M2</text>
+    <text x="436" y="163" text-anchor="middle" font-size="18">M3</text>
+    <text x="546" y="163" text-anchor="middle" font-size="18">M4</text>
+    <text x="648" y="139" font-size="15">… 一共 12 个</text>
+
+    <text x="166" y="128" text-anchor="end" font-size="16">i</text>
+    <text x="166" y="168" text-anchor="end" font-size="16">s</text>
+
+    <text x="126" y="238" font-size="15">not clk</text>
+    <text x="28" y="320" font-size="15">clk</text>
+  </g>
+</svg>

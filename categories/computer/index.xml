@@ -1,0 +1,42 @@
+<rss xmlns:atom="http://www.w3.org/2005/Atom" version="2.0"><channel><title>Computer - 分类 - Victor's Code Journey</title><link>http://www.victorchu.info/categories/computer/</link><description>Computer - 分类 - Victor's Code Journey</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><managingEditor>victorchu0610@outlook.com (victorchutian)</managingEditor><webMaster>victorchu0610@outlook.com (victorchutian)</webMaster><lastBuildDate>Tue, 29 Dec 2026 21:18:26 +0800</lastBuildDate><atom:link href="http://www.victorchu.info/categories/computer/" rel="self" type="application/rss+xml"/><item><title>What Every Programmer Should Know Computer 007</title><link>http://www.victorchu.info/posts/2026/12/934351ba/</link><pubDate>Tue, 29 Dec 2026 21:18:26 +0800</pubDate><author><name>victorchutian</name></author><guid>http://www.victorchu.info/posts/2026/12/934351ba/</guid><description><![CDATA[<div class="featured-image">
+                <img src="/feature-images/computer.webp" referrerpolicy="no-referrer">
+            </div><p>上一篇把调度层搭起来了：步进器数着七拍，控制单元每拍发出一堆 set / enable。但控制单元的另一个输入——IR 里的内容——到今天为止还是个谜。它凭什么知道&quot;现在这条指令要做的事&quot;？</p>
+<p>答案是一张自己发明的表：<strong>指令码</strong>。这一篇把它摊开——256 个码怎么分给九类指令，每类指令的 8 个 bit 各管什么，控制单元怎么用几片译码器把这张表变成接线，以及为什么条件跳转需要一只 FLAG 寄存器。</p>]]></description></item><item><title>What Every Programmer Should Know Computer 006</title><link>http://www.victorchu.info/posts/2026/12/0353ec76/</link><pubDate>Tue, 29 Dec 2026 20:14:29 +0800</pubDate><author><name>victorchutian</name></author><guid>http://www.victorchu.info/posts/2026/12/0353ec76/</guid><description><![CDATA[<div class="featured-image">
+                <img src="/feature-images/computer.webp" referrerpolicy="no-referrer">
+            </div><p>上一篇做完内存，这台机器已经能存东西、能算东西、能按地址读写了。但它还不会自己动。</p>
+<p>寄存器、RAM、ALU 都是被动的部件——寄存器等 <code>set</code> / <code>enable</code> 来决定输出什么，RAM 等三个控制位决定读还是写，ALU 等 3 位操作码决定算什么。总线只是一片导线，上面没有任何机制知道&quot;这一刻该让谁上来&quot;。时钟（上一篇那个 NOT 门自反馈）只提供节拍，它不会告诉任何人这一拍该干什么。</p>
+<p>缺的是一层调度：<strong>把一拍一拍的时间，翻译成一组具体的控制信号</strong>。这一篇把它补上。</p>]]></description></item><item><title>系统性能分析-CPU耗时定位</title><link>http://www.victorchu.info/posts/2025/03/34494ba4/</link><pubDate>Tue, 11 Mar 2025 19:10:04 +0800</pubDate><author><name>victorchutian</name></author><guid>http://www.victorchu.info/posts/2025/03/34494ba4/</guid><description><![CDATA[<div class="featured-image">
+                <img src="/feature-images/computer.webp" referrerpolicy="no-referrer">
+            </div><p>上篇博客介绍了 <a href="/post/2024/09/c8c5ed6/" rel="">CPU异常分析的工具和方法</a>。本文将介绍如何定位 CPU 耗时。</p>]]></description></item><item><title>系统性能分析-CPU-异常分析</title><link>http://www.victorchu.info/posts/2024/09/c8c5ed6/</link><pubDate>Wed, 18 Sep 2024 19:40:00 +0800</pubDate><author><name>victorchutian</name></author><guid>http://www.victorchu.info/posts/2024/09/c8c5ed6/</guid><description><![CDATA[<div class="featured-image">
+                <img src="/feature-images/computer.webp" referrerpolicy="no-referrer">
+            </div><p>本文记录一些分析 CPU 性能问题的工具&amp;方法。</p>]]></description></item><item><title>CPU分支预测对程序性能的影响</title><link>http://www.victorchu.info/posts/2022/12/3032d41a/</link><pubDate>Tue, 13 Dec 2022 11:33:54 +0800</pubDate><author><name>victorchutian</name></author><guid>http://www.victorchu.info/posts/2022/12/3032d41a/</guid><description><![CDATA[<div class="featured-image">
+                <img src="/feature-images/computer.webp" referrerpolicy="no-referrer">
+            </div><p>执行下面这段代码，你会发现排序的数组总是比未排序的数组计算快。</p>]]></description></item><item><title>CPU流水线简介</title><link>http://www.victorchu.info/posts/2022/12/efefddd2/</link><pubDate>Thu, 08 Dec 2022 16:54:46 +0800</pubDate><author><name>victorchutian</name></author><guid>http://www.victorchu.info/posts/2022/12/efefddd2/</guid><description><![CDATA[<div class="featured-image">
+                <img src="/feature-images/computer.webp" referrerpolicy="no-referrer">
+            </div><p>本文是CPU 流水线的简介。</p>]]></description></item><item><title>What Every Programmer Should Know Computer 005</title><link>http://www.victorchu.info/posts/2022/08/b575ce55/</link><pubDate>Thu, 04 Aug 2022 12:00:00 +0800</pubDate><author><name>victorchutian</name></author><guid>http://www.victorchu.info/posts/2022/08/b575ce55/</guid><description><![CDATA[<div class="featured-image">
+                <img src="/feature-images/computer.webp" referrerpolicy="no-referrer">
+            </div><p>上一篇我们把寄存器做出来了：一个能存 8 位数据、带 set 和 enable 两个控制位的部件。CPU 里挂上十几个这样的部件，再加上 ALU，机器已经能算、能存了。</p>
+<p>但还差一块：<strong>程序和数据要放在哪儿？</strong></p>
+<p>寄存器只有十几个，指令本身也得占地方。CPU 需要一块能装下成百上千个字节、而且能按编号随时取出来的地方——这就是内存。</p>
+<p>这一篇把 RAM 搭出来：<strong>一堆寄存器 + 一个装地址的寄存器 + 两个译码器</strong>。</p>]]></description></item><item><title>What Every Programmer Should Know Computer 004</title><link>http://www.victorchu.info/posts/2022/08/e6115ada/</link><pubDate>Wed, 03 Aug 2022 12:00:00 +0800</pubDate><author><name>victorchutian</name></author><guid>http://www.victorchu.info/posts/2022/08/e6115ada/</guid><description><![CDATA[<div class="featured-image">
+                <img src="/feature-images/computer.webp" referrerpolicy="no-referrer">
+            </div><p>上一篇做完 ALU，它能做加、能做逻辑、能比较，能把结果摆到总线上。但它有两个要命的毛病：</p>
+<p>一是<strong>输出只跟着输入变</strong>——输入一变，结果立刻就变，没有办法让它停在某个值上；</p>
+<p>二是<strong>算完就没了</strong>——没有任何部件能留住这个结果。</p>
+<p>寄存器就是来解决这两件事的部件：它能把数据记住，而且只在时钟的某个时刻才改主意。这一篇把这条时序链路走完——<strong>触发器 → 寄存器 → 总线 → 时钟相位</strong>。</p>]]></description></item><item><title>What Every Programmer Should Know Computer 003</title><link>http://www.victorchu.info/posts/2022/08/ac4cca46/</link><pubDate>Tue, 02 Aug 2022 14:41:28 +0800</pubDate><author><name>victorchutian</name></author><guid>http://www.victorchu.info/posts/2022/08/ac4cca46/</guid><description><![CDATA[<div class="featured-image">
+                <img src="/feature-images/computer.webp" referrerpolicy="no-referrer">
+            </div><h2 id="alu算术逻辑单元" class="headerLink">
+    <a href="#alu%e7%ae%97%e6%9c%af%e9%80%bb%e8%be%91%e5%8d%95%e5%85%83" class="header-mark"></a>ALU（算术逻辑单元）</h2><p>上一篇把加法器、译码器、编码器、多路复用器这些组合逻辑的积木摆了出来。这一篇把它们组装成 CPU 里真正干活的部件——<strong>算术逻辑单元（ALU）</strong>。</p>
+<p>ALU 是纯组合逻辑：输出只取决于当前输入的电平，没有记忆。给它一组操作数和一个操作码，它就算出结果，顺带把几个标志位也交出来。</p>
+<blockquote>
+  <p>算术逻辑单元（英语：Arithmetic logic unit，简称：ALU）是一种可对二进制整数执行算术运算或位运算的组合逻辑数字电路。ALU 是许多类型的计算电路的基本部件，这些计算电路包括计算机的中央处理单元（CPU）、浮点处理单元（FPU）和图形处理单元（GPU）。单个CPU、FPU 或 GPU 可能包含多个 ALU。 &ndash; wikipedia</p>
+
+</blockquote><p>通常来说 ALU 分为 2 个单元，1 个算术单元和 1 个逻辑单元。算术单元负责算术运算，比如加减法，增量运算（给某个数字 +1）。逻辑单元执行逻辑操作，比如之前讨论过的 AND、OR 和 NOT 操作，它也能做简单的数值测试，比如一个数字是不是负数。</p>
+<p>ALU 的输入包括需要运算的数据（也称为运算数）和表明了运算操作类型的指令码。ALU 的输出是其执行运算的结果。在许多的设计中，ALU 还带有状态输入或输出，可将其之前操作或当前操作的信息在 ALU 和外部状态寄存器间传递。图中控制信号从左侧输入，状态信号从右侧输出；数据从上到下流动。</p>
+<p><img class="tw:inline" loading="lazy" src='/posts/2022/08/ac4cca46/ALU.webp'    height="201" width="437"></p>]]></description></item><item><title>What Every Programmer Should Know Computer 002</title><link>http://www.victorchu.info/posts/2022/07/9b389bc5/</link><pubDate>Tue, 26 Jul 2022 14:41:28 +0800</pubDate><author><name>victorchutian</name></author><guid>http://www.victorchu.info/posts/2022/07/9b389bc5/</guid><description><![CDATA[<div class="featured-image">
+                <img src="/feature-images/computer.webp" referrerpolicy="no-referrer">
+            </div><p>上一篇我们介绍了早期计算机和现代计算机在硬件构成上的不同，计算机最底层的抽象“从硬件层抽象出二进制值”，以及二进制值的简单计算(和对应的门电路)。这一篇文章，将介绍一些更复杂的门电路(Gate Combinations )。</p>
+<blockquote>
+  <p>复杂门电路的重要设计思想：Design small circuits to be used in a bigger circuit。</p>
+
+</blockquote>]]></description></item></channel></rss>

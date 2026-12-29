@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="220" viewBox="0 0 700 220" role="img" aria-label="ALU 由七种运算设备、3-8 译码器和使能器组成">
+  <title>ALU 由七种运算设备、3-8 译码器和使能器组成</title>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+    <!-- 运算设备 -->
+    <rect x="30" y="50" width="250" height="140" rx="6"/>
+    <!-- 译码器 -->
+    <rect x="330" y="40" width="140" height="50" rx="6"/>
+    <!-- 使能器 -->
+    <rect x="330" y="120" width="140" height="60" rx="6"/>
+    <!-- 输出总线 -->
+    <rect x="530" y="130" width="140" height="50" rx="6"/>
+
+    <!-- 连线 -->
+    <path d="M400,24 L400,38" marker-end="url(#arrow)"/>
+    <path d="M400,90 L400,118" marker-end="url(#arrow)"/>
+    <path d="M280,150 L328,150" marker-end="url(#arrow)"/>
+    <path d="M470,150 L528,150" marker-end="url(#arrow)"/>
+  </g>
+
+  <g fill="currentColor" font-family="Helvetica, Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="15">
+    <text x="400" y="18" text-anchor="middle">op code</text>
+    <text x="155" y="78" text-anchor="middle" font-weight="bold">运算设备</text>
+    <text x="155" y="108" text-anchor="middle">加法器、与门器、或门器</text>
+    <text x="155" y="134" text-anchor="middle">异或门器、非门器</text>
+    <text x="155" y="160" text-anchor="middle">左移器、右移器</text>
+    <text x="400" y="71" text-anchor="middle">3-8 译码器</text>
+    <text x="400" y="156" text-anchor="middle">使能器 × 7</text>
+    <text x="600" y="161" text-anchor="middle">输出总线</text>
+  </g>
+</svg>

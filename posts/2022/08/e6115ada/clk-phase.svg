@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="620" height="420" viewBox="0 0 620 420" role="img" aria-label="clk、延迟 clk_d、clk_e 与 clk_s 的波形：clk_e 覆盖整个高电平区间，clk_s 是夹在里面的窄脉冲">
+  <title>clk_e 与 clk_s 的相位关系</title>
+  <defs>
+    <marker id="phase-arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+    <!-- 四个动作的边界 -->
+    <path d="M140,44 L140,300" stroke-dasharray="4 4" stroke-width="1"/>
+    <path d="M170,44 L170,300" stroke-dasharray="4 4" stroke-width="1"/>
+    <path d="M200,44 L200,300" stroke-dasharray="4 4" stroke-width="1"/>
+    <path d="M230,44 L230,300" stroke-dasharray="4 4" stroke-width="1"/>
+
+    <!-- clk -->
+    <path d="M90,88 L140,88 L140,56 L200,56 L200,88 L380,88 L380,56 L440,56 L440,88 L560,88"/>
+    <!-- clk_d：延迟 30 的 clk -->
+    <path d="M90,156 L170,156 L170,124 L230,124 L230,156 L410,156 L410,124 L470,124 L470,156 L560,156"/>
+    <!-- clk_e = clk OR clk_d -->
+    <path d="M90,224 L140,224 L140,192 L230,192 L230,224 L380,224 L380,192 L470,192 L470,224 L560,224"/>
+    <!-- clk_s = clk AND clk_d -->
+    <path d="M90,292 L170,292 L170,260 L200,260 L200,292 L410,292 L410,260 L440,260 L440,292 L560,292"/>
+
+    <!-- 动作条 -->
+    <rect x="140" y="324" width="90" height="22" rx="3"/>
+    <rect x="170" y="358" width="30" height="22" rx="3"/>
+    <path d="M200,300 L200,354" stroke-dasharray="3 3" stroke-width="1"/>
+    <path d="M200,354 L200,360" marker-end="url(#phase-arrow)"/>
+  </g>
+
+  <g fill="currentColor" font-family="Helvetica, Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13">
+    <text x="30" y="40" font-size="15" font-weight="bold">相位错开</text>
+    <text x="70" y="76" text-anchor="end">clk</text>
+    <text x="70" y="144" text-anchor="end">clk_d</text>
+    <text x="70" y="212" text-anchor="end">clk_e</text>
+    <text x="70" y="280" text-anchor="end">clk_s</text>
+
+    <text x="140" y="36" text-anchor="middle" font-size="11">①</text>
+    <text x="170" y="36" text-anchor="middle" font-size="11">②</text>
+    <text x="200" y="36" text-anchor="middle" font-size="11">③</text>
+    <text x="230" y="36" text-anchor="middle" font-size="11">④</text>
+
+    <text x="240" y="340">源寄存器的 enable 打开</text>
+    <text x="210" y="374">目标寄存器的 set 脉冲</text>
+    <text x="212" y="398" font-size="12">set 下降沿：数据已稳定，采样</text>
+
+    <text x="250" y="180" font-size="12" fill-opacity="0.75">clk_d 是 clk 延迟一小段</text>
+  </g>
+</svg>

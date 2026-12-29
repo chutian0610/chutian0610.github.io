@@ -1,0 +1,896 @@
+<!doctype html><html lang=zh-cn><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name=robots content="noodp"><title>OpenLineage：给数据链路定一种通用事件语言 - Victor's Code Journey</title><meta name=Description content="从 RunEvent、Job、Dataset 到 Facet：拆开 OpenLineage 的事件契约，说明它如何把调度器、引擎和 catalog 的血缘接到同一张图上，以及接入时的边界和常见误读。"><meta property="og:url" content="http://www.victorchu.info/posts/2026/12/42e4546a/"><meta property="og:site_name" content="Victor's Code Journey"><meta property="og:title" content="OpenLineage：给数据链路定一种通用事件语言"><meta property="og:description" content="从 RunEvent、Job、Dataset 到 Facet：拆开 OpenLineage 的事件契约，说明它如何把调度器、引擎和 catalog 的血缘接到同一张图上，以及接入时的边界和常见误读。"><meta property="og:locale" content="zh_cn"><meta property="og:type" content="article"><meta property="article:section" content="posts"><meta property="article:published_time" content="2026-12-28T11:52:14+08:00"><meta property="article:modified_time" content="2026-12-28T12:05:00+08:00"><meta property="article:tag" content="OpenLineage"><meta property="article:tag" content="Metadata"><meta property="article:tag" content="Data Governance"><meta property="article:tag" content="Observability"><meta property="og:image" content="http://www.victorchu.info/blog-solid.svg"><meta name=twitter:card content="summary_large_image"><meta name=twitter:image content="http://www.victorchu.info/blog-solid.svg"><meta name=twitter:title content="OpenLineage：给数据链路定一种通用事件语言"><meta name=twitter:description content="从 RunEvent、Job、Dataset 到 Facet：拆开 OpenLineage 的事件契约，说明它如何把调度器、引擎和 catalog 的血缘接到同一张图上，以及接入时的边界和常见误读。"><meta name=application-name content="Victor's Code Journey"><meta name=apple-mobile-web-app-title content="Victor's Code Journey"><meta name=theme-color content="#f8f8f8"><link rel="shortcut icon" type=image/x-icon href=/favicon.ico><link rel=icon type=image/png sizes=32x32 href=/favicon-32x32.png><link rel=icon type=image/png sizes=16x16 href=/favicon-16x16.png><link rel=apple-touch-icon sizes=180x180 href=/apple-touch-icon.png><link rel=canonical href=http://www.victorchu.info/posts/2026/12/42e4546a/><link rel=prev href=http://www.victorchu.info/posts/2026/12/63080123/><link rel=next href=http://www.victorchu.info/posts/2026/12/0353ec76/><link rel=stylesheet href=/css/main.min.9b93a0246d9ea70fea71f5f1a0c75db3.css integrity="md5-m5OgJG2epw/qcfXxoMddsw=="><link rel=stylesheet href=/css/style.min.c42badcfa9e6c75c97a0256df39bb7b5.css integrity="md5-xCutz6nmx1yXoCVt85u3tQ=="><script type=application/ld+json>{"@context":"https://schema.org","@type":"BlogPosting","headline":"OpenLineage：给数据链路定一种通用事件语言","inLanguage":"zh-cn","mainEntityOfPage":{"@type":"WebPage","@id":"http://www.victorchu.info/posts/2026/12/42e4546a/"},"image":[{"@type":"ImageObject","url":"http://www.victorchu.info/feature-images/architecture.webp","width":800,"height":533}],"genre":"posts","keywords":["OpenLineage","Metadata","Data Governance","Observability"],"wordcount":9378,"url":"http://www.victorchu.info/posts/2026/12/42e4546a/","datePublished":"2026-12-28T11:52:14+08:00","dateModified":"2026-12-28T12:05:00+08:00","publisher":{"@type":"Organization","name":"victorchutian"},"author":[{"@type":"Person","name":"victorchutian","url":"http://www.victorchu.info/authors/victorchutian/"}],"description":"从 RunEvent、Job、Dataset 到 Facet：拆开 OpenLineage 的事件契约，说明它如何把调度器、引擎和 catalog 的血缘接到同一张图上，以及接入时的边界和常见误读。"}</script></head><body data-instant-intensity=viewport class="tw:flex tw:min-h-screen tw:flex-col"><script>function setTheme(e){document.body.setAttribute("theme",e),document.documentElement.className=e,document.documentElement.style.setProperty("color-scheme",e==="light"?"light":"dark"),e==="light"?document.documentElement.classList.remove("dark"):document.documentElement.classList.add("dark"),window.theme=e,window.isDark=window.theme!=="light"}function saveTheme(e){window.localStorage&&localStorage.setItem("theme",e)}function getMeta(e){const t=document.getElementsByTagName("meta");for(let n=0;n<t.length;n++)if(t[n].getAttribute("name")===e)return t[n];return""}if(window.localStorage&&localStorage.getItem("theme")){let e=localStorage.getItem("theme");e==="light"||e==="dark"?setTheme(e):setTheme(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}else"auto"==="light"||"auto"==="dark"?(setTheme("auto"),saveTheme("auto")):(saveTheme("auto"),setTheme(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"));let metaColors={light:"#f8f8f8",dark:"#161b22"};getMeta("theme-color").content=metaColors[document.body.getAttribute("theme")],window.switchThemeEventSet=new Set</script><div id=back-to-top></div><div id=mask></div><header class="desktop tw:print:hidden!" id=header-desktop><div class=header-wrapper><div class=header-title><a href=/ title="Victor's Code Journey"><img class="tw:inline tw:align-text-bottom tw:mr-1" src=/images/blog-solid.svg alt="Victor's Code Journey" height=32 width=32><span id=desktop-header-typeit class=typeit></span></a></div><div class=menu><div class=menu-inner><a class=menu-item href=/posts/>所有文章 </a><a class=menu-item href=/tags/>标签 </a><a class=menu-item href=/categories/>分类 </a><a class=menu-item href=/series/>系列 </a><a class=menu-item href=/about/>关于 </a><span class="menu-item delimiter"></span><span class="menu-item search" id=search-desktop>
+<input type=text placeholder="Search ..." id=search-input-desktop>
+<button class="search-button search-toggle" id=search-toggle-desktop title=搜索>
+<svg class="icon" viewBox="0 0 512 512"><path d="M505 442.7 405.3 343c-4.5-4.5-10.6-7-17-7H372c27.6-35.3 44-79.7 44-128C416 93.1 322.9.0 208 0S0 93.1.0 208s93.1 208 208 208c48.3.0 92.7-16.4 128-44v16.3c0 6.4 2.5 12.5 7 17l99.7 99.7c9.4 9.4 24.6 9.4 33.9.0l28.3-28.3c9.4-9.4 9.4-24.6.1-34zM208 336c-70.7.0-128-57.2-128-128 0-70.7 57.2-128 128-128 70.7.0 128 57.2 128 128 0 70.7-57.2 128-128 128z"/></svg>
+</button>
+<button class="search-button search-clear" id=search-clear-desktop title=清空>
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119 8 8 119 8 256s111 248 248 248 248-111 248-248S393 8 256 8zm121.6 313.1c4.7 4.7 4.7 12.3.0 17L338 377.6c-4.7 4.7-12.3 4.7-17 0L256 312l-65.1 65.6c-4.7 4.7-12.3 4.7-17 0L134.4 338c-4.7-4.7-4.7-12.3.0-17l65.6-65-65.6-65.1c-4.7-4.7-4.7-12.3.0-17l39.6-39.6c4.7-4.7 12.3-4.7 17 0l65 65.7 65.1-65.6c4.7-4.7 12.3-4.7 17 0l39.6 39.6c4.7 4.7 4.7 12.3.0 17L312 256l65.6 65.1z"/></svg>
+</button>
+<span class="search-button search-loading tw:animate-spin" id=search-loading-desktop><svg class="icon" viewBox="0 0 512 512"><path d="M304 48c0 26.51-21.49 48-48 48s-48-21.49-48-48 21.49-48 48-48 48 21.49 48 48zm-48 368c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zm208-208c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zM96 256c0-26.51-21.49-48-48-48S0 229.49.0 256s21.49 48 48 48 48-21.49 48-48zm12.922 99.078c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.491-48-48-48zm294.156.0c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.49-48-48-48zM108.922 60.922c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.491-48-48-48z"/></svg>
+</span></span><button class="menu-item theme-switch" aria-label=切换主题>
+<svg class="icon" viewBox="0 0 512 512"><path d="M8 256c0 136.966 111.033 248 248 248s248-111.034 248-248S392.966 8 256 8 8 119.033 8 256zm248 184V72c101.705.0 184 82.311 184 184 0 101.705-82.311 184-184 184z"/></svg></button></div></div></div></header><header class="mobile tw:print:hidden!" id=header-mobile><div class=header-container><div class=header-wrapper><div class=header-title><a href=/ title="Victor's Code Journey"><img class="tw:inline tw:align-text-bottom tw:mr-1" src=/images/blog-solid.svg alt="Victor's Code Journey" height=32 width=32><span id=mobile-header-typeit class=typeit></span></a></div><div class=menu-toggle id=menu-toggle-mobile><span></span><span></span><span></span></div></div><div class=menu id=menu-mobile><div class=search-wrapper><div class="search mobile" id=search-mobile><input type=text placeholder="Search ..." id=search-input-mobile>
+<button class="search-button search-toggle tw:h-10" id=search-toggle-mobile title=搜索>
+<svg class="icon" viewBox="0 0 512 512"><path d="M505 442.7 405.3 343c-4.5-4.5-10.6-7-17-7H372c27.6-35.3 44-79.7 44-128C416 93.1 322.9.0 208 0S0 93.1.0 208s93.1 208 208 208c48.3.0 92.7-16.4 128-44v16.3c0 6.4 2.5 12.5 7 17l99.7 99.7c9.4 9.4 24.6 9.4 33.9.0l28.3-28.3c9.4-9.4 9.4-24.6.1-34zM208 336c-70.7.0-128-57.2-128-128 0-70.7 57.2-128 128-128 70.7.0 128 57.2 128 128 0 70.7-57.2 128-128 128z"/></svg>
+</button>
+<button class="search-button search-clear tw:h-fit" id=search-clear-mobile title=清空>
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119 8 8 119 8 256s111 248 248 248 248-111 248-248S393 8 256 8zm121.6 313.1c4.7 4.7 4.7 12.3.0 17L338 377.6c-4.7 4.7-12.3 4.7-17 0L256 312l-65.1 65.6c-4.7 4.7-12.3 4.7-17 0L134.4 338c-4.7-4.7-4.7-12.3.0-17l65.6-65-65.6-65.1c-4.7-4.7-4.7-12.3.0-17l39.6-39.6c4.7-4.7 12.3-4.7 17 0l65 65.7 65.1-65.6c4.7-4.7 12.3-4.7 17 0l39.6 39.6c4.7 4.7 4.7 12.3.0 17L312 256l65.6 65.1z"/></svg>
+</button>
+<span class="search-button search-loading tw:animate-spin" id=search-loading-mobile><svg class="icon" viewBox="0 0 512 512"><path d="M304 48c0 26.51-21.49 48-48 48s-48-21.49-48-48 21.49-48 48-48 48 21.49 48 48zm-48 368c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zm208-208c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.49-48-48-48zM96 256c0-26.51-21.49-48-48-48S0 229.49.0 256s21.49 48 48 48 48-21.49 48-48zm12.922 99.078c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.491-48-48-48zm294.156.0c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48c0-26.509-21.49-48-48-48zM108.922 60.922c-26.51.0-48 21.49-48 48s21.49 48 48 48 48-21.49 48-48-21.491-48-48-48z"/></svg></span></div><button class=search-cancel id=search-cancel-mobile>
+取消</button></div><a class=menu-item href=/posts/ title>所有文章</a><a class=menu-item href=/tags/ title>标签</a><a class=menu-item href=/categories/ title>分类</a><a class=menu-item href=/series/ title>系列</a><a class=menu-item href=/about/ title>关于</a><button class="menu-item theme-switch tw:w-full" aria-label=切换主题>
+<svg class="icon" viewBox="0 0 512 512"><path d="M8 256c0 136.966 111.033 248 248 248s248-111.034 248-248S392.966 8 256 8 8 119.033 8 256zm248 184V72c101.705.0 184 82.311 184 184 0 101.705-82.311 184-184 184z"/></svg></button></div></div></header><div class="search-dropdown desktop"><div id=search-dropdown-desktop></div></div><div class="search-dropdown mobile"><div id=search-dropdown-mobile></div></div><main class="tw:mx-4 tw:flex-1"><div class="toc tw:print:hidden!" id=toc-auto><h2 class=toc-title>目录</h2><div class="toc-content always-active" id=toc-content-auto><nav id=TableOfContents><ul><li><a href=#一为什么在执行时采血缘>一、为什么在执行时采血缘</a></li><li><a href=#二核心事件模型>二、核心事件模型</a><ul><li><a href=#21-run-状态>2.1 Run 状态</a></li><li><a href=#22-一个可读的事件>2.2 一个可读的事件</a></li></ul></li><li><a href=#三facet把细节放进版本化容器>三、Facet：把细节放进版本化容器</a></li><li><a href=#四一条真实链路长什么样>四、一条真实链路长什么样</a><ul><li><a href=#41-每个-job-报出的身份>4.1 每个 Job 报出的身份</a></li><li><a href=#42-一条完整事件>4.2 一条完整事件</a></li><li><a href=#43-同一张表的三种拼法>4.3 同一张表的三种拼法</a></li></ul></li><li><a href=#五批处理流和-olap-分别怎么映射>五、批处理、流和 OLAP 分别怎么映射</a><ul><li><a href=#51-批处理>5.1 批处理</a></li><li><a href=#52-流>5.2 流</a></li><li><a href=#53-olap>5.3 OLAP</a></li><li><a href=#54-没有集成的引擎怎么办>5.4 没有集成的引擎怎么办</a></li><li><a href=#55-三种场景对照>5.5 三种场景对照</a></li></ul></li><li><a href=#六怎么接入和消费>六、怎么接入和消费</a></li><li><a href=#七血缘图怎么查>七、血缘图怎么查</a><ul><li><a href=#71-图数据模型>7.1 图数据模型</a></li><li><a href=#72-典型问题怎么表达>7.2 典型问题怎么表达</a></li><li><a href=#73-以-marquez-为例>7.3 以 Marquez 为例</a></li><li><a href=#74-三个容易搞错的地方>7.4 三个容易搞错的地方</a></li></ul></li><li><a href=#八边界和常见误读>八、边界和常见误读</a></li><li><a href=#参考资料>参考资料</a></li></ul></nav></div></div><dialog id=toc-dialog class="tw:max-w-full tw:w-full tw:max-h-full tw:h-full tw:ml-16"><div class="toc tw:mx-4 tw:max-w-full"><h2 class="tw:mx-0 tw:my-6 tw:uppercase tw:text-2xl">目录</h2><div class=toc-content><nav id=TableOfContents><ul><li><a href=#一为什么在执行时采血缘>一、为什么在执行时采血缘</a></li><li><a href=#二核心事件模型>二、核心事件模型</a><ul><li><a href=#21-run-状态>2.1 Run 状态</a></li><li><a href=#22-一个可读的事件>2.2 一个可读的事件</a></li></ul></li><li><a href=#三facet把细节放进版本化容器>三、Facet：把细节放进版本化容器</a></li><li><a href=#四一条真实链路长什么样>四、一条真实链路长什么样</a><ul><li><a href=#41-每个-job-报出的身份>4.1 每个 Job 报出的身份</a></li><li><a href=#42-一条完整事件>4.2 一条完整事件</a></li><li><a href=#43-同一张表的三种拼法>4.3 同一张表的三种拼法</a></li></ul></li><li><a href=#五批处理流和-olap-分别怎么映射>五、批处理、流和 OLAP 分别怎么映射</a><ul><li><a href=#51-批处理>5.1 批处理</a></li><li><a href=#52-流>5.2 流</a></li><li><a href=#53-olap>5.3 OLAP</a></li><li><a href=#54-没有集成的引擎怎么办>5.4 没有集成的引擎怎么办</a></li><li><a href=#55-三种场景对照>5.5 三种场景对照</a></li></ul></li><li><a href=#六怎么接入和消费>六、怎么接入和消费</a></li><li><a href=#七血缘图怎么查>七、血缘图怎么查</a><ul><li><a href=#71-图数据模型>7.1 图数据模型</a></li><li><a href=#72-典型问题怎么表达>7.2 典型问题怎么表达</a></li><li><a href=#73-以-marquez-为例>7.3 以 Marquez 为例</a></li><li><a href=#74-三个容易搞错的地方>7.4 三个容易搞错的地方</a></li></ul></li><li><a href=#八边界和常见误读>八、边界和常见误读</a></li><li><a href=#参考资料>参考资料</a></li></ul></nav></div></div></dialog><script>document.getElementsByTagName("main")[0].setAttribute("autoTOC","true")</script><article class="page single tw:print:w-full! tw:print:max-w-none! tw:print:m-0! tw:print:p-0!"><h1 class=single-title data-pagefind-meta=date:2026-12-28 data-pagefind-body>OpenLineage：给数据链路定一种通用事件语言</h1><div class=post-meta><div class=post-meta-line><span class=post-author><span class=author><span class=screen-reader-text></span><a href=http://www.victorchu.info/authors/victorchutian/>victorchutian</a></span>
+</span>&nbsp;<span class=post-category>收录于 </span>&nbsp;<span class=post-category>类别 <a href=/categories/big-data/><svg class="icon" viewBox="0 0 512 512"><path d="M464 128H272l-54.63-54.63c-6-6-14.14-9.37-22.63-9.37H48C21.49 64 0 85.49.0 112v288c0 26.51 21.49 48 48 48h416c26.51.0 48-21.49 48-48V176c0-26.51-21.49-48-48-48zm0 272H48V112h140.12l54.63 54.63c6 6 14.14 9.37 22.63 9.37H464v224z"/></svg>Big Data</a></span></div><div class=post-meta-line><svg class="icon" viewBox="0 0 448 512"><path d="M148 288h-40c-6.6.0-12-5.4-12-12v-40c0-6.6 5.4-12 12-12h40c6.6.0 12 5.4 12 12v40c0 6.6-5.4 12-12 12zm108-12v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm96 0v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm-96 96v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm-96 0v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm192 0v-40c0-6.6-5.4-12-12-12h-40c-6.6.0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6.0 12-5.4 12-12zm96-260v352c0 26.5-21.5 48-48 48H48c-26.5.0-48-21.5-48-48V112c0-26.5 21.5-48 48-48h48V12c0-6.6 5.4-12 12-12h40c6.6.0 12 5.4 12 12v52h128V12c0-6.6 5.4-12 12-12h40c6.6.0 12 5.4 12 12v52h48c26.5.0 48 21.5 48 48zm-48 346V160H48v298c0 3.3 2.7 6 6 6h340c3.3.0 6-2.7 6-6z"/></svg>&nbsp;<time datetime=2026-12-28>2026-12-28</time>&nbsp;<svg class="icon" viewBox="0 0 576 512"><path d="M402.3 344.9l32-32c5-5 13.7-1.5 13.7 5.7V464c0 26.5-21.5 48-48 48H48c-26.5.0-48-21.5-48-48V112c0-26.5 21.5-48 48-48h273.5c7.1.0 10.7 8.6 5.7 13.7l-32 32c-1.5 1.5-3.5 2.3-5.7 2.3H48v352h352V350.5c0-2.1.8-4.1 2.3-5.6zm156.6-201.8L296.3 405.7l-90.4 10c-26.2 2.9-48.5-19.2-45.6-45.6l10-90.4L432.9 17.1c22.9-22.9 59.9-22.9 82.7.0l43.2 43.2c22.9 22.9 22.9 60 .1 82.8zM460.1 174 402 115.9 216.2 301.8l-7.3 65.3 65.3-7.3L460.1 174zm64.8-79.7-43.2-43.2c-4.1-4.1-10.8-4.1-14.8.0L436 82l58.1 58.1 30.9-30.9c4-4.2 4-10.8-.1-14.9z"/></svg>&nbsp;<time datetime=2026-12-28>2026-12-28</time>&nbsp;<svg class="icon" viewBox="0 0 512 512"><path d="M497.9 142.1l-46.1 46.1c-4.7 4.7-12.3 4.7-17 0l-111-111c-4.7-4.7-4.7-12.3.0-17l46.1-46.1c18.7-18.7 49.1-18.7 67.9.0l60.1 60.1c18.8 18.7 18.8 49.1.0 67.9zM284.2 99.8 21.6 362.4.4 483.9c-2.9 16.4 11.4 30.6 27.8 27.8l121.5-21.3 262.6-262.6c4.7-4.7 4.7-12.3.0-17l-111-111c-4.8-4.7-12.4-4.7-17.1.0zM124.1 339.9c-5.5-5.5-5.5-14.3.0-19.8l154-154c5.5-5.5 14.3-5.5 19.8.0s5.5 14.3.0 19.8l-154 154c-5.5 5.5-14.3 5.5-19.8.0zM88 424h48v36.3l-64.5 11.3-31.1-31.1L51.7 376H88v48z"/></svg>&nbsp;约 9378 字&nbsp;
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119 8 8 119 8 256s111 248 248 248 248-111 248-248S393 8 256 8zm0 448c-110.5.0-2e2-89.5-2e2-2e2S145.5 56 256 56s2e2 89.5 2e2 2e2-89.5 2e2-2e2 2e2zm61.8-104.4-84.9-61.7c-3.1-2.3-4.9-5.9-4.9-9.7V116c0-6.6 5.4-12 12-12h32c6.6.0 12 5.4 12 12v141.7l66.8 48.6c5.4 3.9 6.5 11.4 2.6 16.8L334.6 349c-3.9 5.3-11.4 6.5-16.8 2.6z"/></svg>&nbsp;预计阅读 42 分钟&nbsp;&nbsp;<span id=busuanzi_container_page_pv>本文阅读量 <span id=busuanzi_value_page_pv></span> 次</span></div></div><div class=featured-image><img loading=eager src=/feature-images/architecture.webp alt="从 RunEvent、Job、Dataset 到 Facet：拆开 OpenLineage 的事件契约，说明它如何把调度器、引擎和 catalog 的血缘接到同一张图上，以及接入时的边界和常见误读。" height=533 width=800></div><div class="details toc tw:print:block!" id=toc-static data-kept><div class="details-summary toc-title"><span>目录</span>
+<span class=details-icon><svg class="icon" viewBox="0 0 256 512"><path d="M224.3 273l-136 136c-9.4 9.4-24.6 9.4-33.9.0l-22.6-22.6c-9.4-9.4-9.4-24.6.0-33.9l96.4-96.4-96.4-96.4c-9.4-9.4-9.4-24.6.0-33.9L54.3 103c9.4-9.4 24.6-9.4 33.9.0l136 136c9.5 9.4 9.5 24.6.1 34z"/></svg></span></div><div class="details-content toc-content" id=toc-content-static><nav id=TableOfContents><ul><li><a href=#一为什么在执行时采血缘>一、为什么在执行时采血缘</a></li><li><a href=#二核心事件模型>二、核心事件模型</a><ul><li><a href=#21-run-状态>2.1 Run 状态</a></li><li><a href=#22-一个可读的事件>2.2 一个可读的事件</a></li></ul></li><li><a href=#三facet把细节放进版本化容器>三、Facet：把细节放进版本化容器</a></li><li><a href=#四一条真实链路长什么样>四、一条真实链路长什么样</a><ul><li><a href=#41-每个-job-报出的身份>4.1 每个 Job 报出的身份</a></li><li><a href=#42-一条完整事件>4.2 一条完整事件</a></li><li><a href=#43-同一张表的三种拼法>4.3 同一张表的三种拼法</a></li></ul></li><li><a href=#五批处理流和-olap-分别怎么映射>五、批处理、流和 OLAP 分别怎么映射</a><ul><li><a href=#51-批处理>5.1 批处理</a></li><li><a href=#52-流>5.2 流</a></li><li><a href=#53-olap>5.3 OLAP</a></li><li><a href=#54-没有集成的引擎怎么办>5.4 没有集成的引擎怎么办</a></li><li><a href=#55-三种场景对照>5.5 三种场景对照</a></li></ul></li><li><a href=#六怎么接入和消费>六、怎么接入和消费</a></li><li><a href=#七血缘图怎么查>七、血缘图怎么查</a><ul><li><a href=#71-图数据模型>7.1 图数据模型</a></li><li><a href=#72-典型问题怎么表达>7.2 典型问题怎么表达</a></li><li><a href=#73-以-marquez-为例>7.3 以 Marquez 为例</a></li><li><a href=#74-三个容易搞错的地方>7.4 三个容易搞错的地方</a></li></ul></li><li><a href=#八边界和常见误读>八、边界和常见误读</a></li><li><a href=#参考资料>参考资料</a></li></ul></nav></div></div><div class=content id=content data-pagefind-body><p>数据平台常见的一种尴尬是：每套工具都有局部血缘，但没有一套统一账本。Airflow 知道 DAG 里哪些任务有依赖；Spark 知道这次执行真的读了哪些表；dbt 知道模型测试是否通过；catalog 里又维护着另一套业务语义。当有人问「改掉 <code>raw_orders</code> 会影响哪些下游」，答案散在日志、代码仓库和几个控制台里。</p><p>OpenLineage 的做法不是再造一个调度器或 catalog，而是规定一类运行时事件：某个 Job 在某次 Run 里读取和写入了哪些 Dataset。调度器、计算引擎和质量工具负责生产事件；catalog、治理平台或自建服务负责消费事件。生产者只要遵守同一个 JSON 契约，血缘图就不必绑定在某家工具上。</p><p>这篇文章拆开它的八部分：<strong>为什么在执行时采血缘</strong>、<strong>核心事件模型</strong>、<strong>Facet 扩展机制</strong>、<strong>一条真实链路怎么读</strong>、<strong>批处理/流/OLAP 三种场景怎么映射</strong>、<strong>怎么接入和消费</strong>、<strong>血缘图怎么查</strong>，以及<strong>接入边界</strong>。读完你会知道一个 OpenLineage 事件该怎么读、哪些字段决定图能不能连起来，以及什么时候它给不出你想要的答案。</p><div class=table-wrapper><table><thead><tr><th>部分</th><th>回答的问题</th></tr></thead><tbody><tr><td>一、为什么在执行时采血缘</td><td>静态解析缺了哪些事实</td></tr><tr><td>二、核心事件模型</td><td>一个事件由哪些概念组成</td></tr><tr><td>三、Facet</td><td>如何表达 SQL、质量、列级血缘等细节</td></tr><tr><td>四、一条真实链路</td><td>血缘图长什么样，事件怎么对上</td></tr><tr><td>五、三种场景的映射</td><td>批处理、流、OLAP 分别怎么表达</td></tr><tr><td>六、怎么接入和消费</td><td>现有集成、传输方式和自建服务</td></tr><tr><td>七、血缘图怎么查</td><td>后端怎么存图，查询长什么样</td></tr><tr><td>八、边界</td><td>它能回答什么，不能回答什么</td></tr></tbody></table></div><h2 id=一为什么在执行时采血缘 class=headerLink><a href=#%e4%b8%80%e4%b8%ba%e4%bb%80%e4%b9%88%e5%9c%a8%e6%89%a7%e8%a1%8c%e6%97%b6%e9%87%87%e8%a1%80%e7%bc%98 class=header-mark></a>一、为什么在执行时采血缘</h2><p>静态解析当然是必要的。看到一个 <code>INSERT INTO ... SELECT ...</code>，可以马上知道表级输入和输出；看到 dbt 的 <code>ref()</code>，可以知道模型之间的声明依赖。但解析器只能回答「代码里写了什么」，回答不了「这次运行实际发生了什么」。</p><p>有几个差距很难靠仓库扫描补齐：</p><ul><li>配置或宏展开后的 SQL 才是真正执行的 SQL；</li><li><code>if/else</code> 生成的目标表，要等参数确定后才知道；</li><li>任务失败、取消、重试会改变哪次输出可信；</li><li>引擎优化器、外部表、JDBC 下推和临时表可能改变读写范围。</li></ul><p>OpenLineage 选择在任务运行时发事件。START 事件记录启动时已知的事实，COMPLETE 事件补齐执行后才能确定的输出和统计值。调度器仍然负责编排，引擎仍然负责计算，只是它们把「我这次做了什么」投递成一个标准事件。</p><p>一个常见部署形态是这样的：</p><pre class=mermaid>flowchart LR
+    A["调度器 / 引擎"] --> B["OpenLineage 集成"]
+    B --> C["HTTP / Kafka"]
+    C --> D["Marquez / catalog / 血缘图"]
+</pre><p>这张图里的中间层可以很薄。OpenLineage 只定义事件和客户端，不规定后端必须用什么存储或查询语言。Marquez 是它的参考实现，DataHub、OpenMetadata 等平台也提供各自的接收端；事件也可以先落到 Kafka 或文件里，再由下游消费。</p><h2 id=二核心事件模型 class=headerLink><a href=#%e4%ba%8c%e6%a0%b8%e5%bf%83%e4%ba%8b%e4%bb%b6%e6%a8%a1%e5%9e%8b class=header-mark></a>二、核心事件模型</h2><p>OpenLineage 的主模型刻意很小：<code>RunEvent</code>、<code>Job</code>、<code>Run</code>、<code>Dataset</code>，再加一个扩展容器 <code>Facet</code>。截至 2026-12-28，主 JSON Schema 的版本是 <code>2-0-2</code>。</p><div class=table-wrapper><table><thead><tr><th>概念</th><th>身份</th><th>生命周期</th><th>例子</th></tr></thead><tbody><tr><td><strong>Job</strong></td><td><code>namespace</code> + <code>name</code></td><td>流程定义，跨多次执行存在</td><td><code>finance-scheduler</code> 里的 <code>orders_etl.merge_orders</code></td></tr><tr><td><strong>Run</strong></td><td>UUID</td><td>一次执行，重试是新 Run</td><td><code>01862f6a-...</code></td></tr><tr><td><strong>Dataset</strong></td><td><code>namespace</code> + <code>name</code></td><td>物理数据资产，不随 Run 结束消失</td><td><code>postgres://orders-db:5432</code> 里的 <code>finance.public.orders</code></td></tr><tr><td><strong>RunEvent</strong></td><td><code>eventTime</code> 观测</td><td>状态变化时发送</td><td><code>START</code>、<code>COMPLETE</code>、<code>FAIL</code></td></tr></tbody></table></div><p><code>Job</code> 和 <code>Dataset</code> 是稳定身份，<code>Run</code> 是时间上的实例。这个区分和调度系统很一致：DAG 节点是 Job，今天凌晨 3 点那次调度是 Run；仓库表是 Dataset，这次任务写入的某个分区或版本属于输出 Facet。</p><h3 id=21-run-状态 class=headerLink><a href=#21-run-%e7%8a%b6%e6%80%81 class=header-mark></a>2.1 Run 状态</h3><p>批处理任务通常至少有一个 <code>START</code> 和一个终态：</p><div class=table-wrapper><table><thead><tr><th>状态</th><th>含义</th><th>常见用途</th></tr></thead><tbody><tr><td><code>START</code></td><td>Run 开始</td><td>记录入口、父 Run、计划时间</td></tr><tr><td><code>RUNNING</code></td><td>运行中</td><td>补充进度或新发现的输入</td></tr><tr><td><code>COMPLETE</code></td><td>正常结束</td><td>写输出 schema、行数、版本</td></tr><tr><td><code>FAIL</code></td><td>执行失败</td><td>记录错误消息和堆栈</td></tr><tr><td><code>ABORT</code></td><td>被外部终止</td><td>取消、超时、下游停止</td></tr><tr><td><code>OTHER</code></td><td>生命周期外的补充事件</td><td>发送额外元数据</td></tr></tbody></table></div><p>同一 Run 的所有事件必须使用同一个 <code>runId</code>；重试、重启要生成新的 <code>runId</code>，否则消费端会把两次执行合并成一条历史。批处理事件通常可累加，比如 START 只报输入，COMPLETE 再报输出；流式任务和常驻服务没有天然终态，通常按时间窗口发快照，不能假设一定收到 <code>COMPLETE</code>。</p><h3 id=22-一个可读的事件 class=headerLink><a href=#22-%e4%b8%80%e4%b8%aa%e5%8f%af%e8%af%bb%e7%9a%84%e4%ba%8b%e4%bb%b6 class=header-mark></a>2.2 一个可读的事件</h3><p>下面是精简到接图必需字段的 <code>COMPLETE</code> 事件。它说：<code>orders_etl.merge_orders</code> 这次 Run 读取 <code>orders</code>，写入 <code>order_daily</code>。细节字段先省掉，下一章再看 Facet。</p><div class="code-block highlight is-closed show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">json</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-1 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=p>{</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;eventType&#34;</span><span class=p>:</span> <span class=s2>&#34;COMPLETE&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;eventTime&#34;</span><span class=p>:</span> <span class=s2>&#34;2026-12-28T03:00:05.123Z&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;run&#34;</span><span class=p>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;runId&#34;</span><span class=p>:</span> <span class=s2>&#34;0194e7c5-6f21-7cc1-a740-9f7d0d6f8db1&#34;</span>
+</span></span><span class=line><span class=cl>  <span class=p>},</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;job&#34;</span><span class=p>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;namespace&#34;</span><span class=p>:</span> <span class=s2>&#34;finance-scheduler&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;name&#34;</span><span class=p>:</span> <span class=s2>&#34;orders_etl.merge_orders&#34;</span>
+</span></span><span class=line><span class=cl>  <span class=p>},</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;inputs&#34;</span><span class=p>:</span> <span class=p>[{</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;namespace&#34;</span><span class=p>:</span> <span class=s2>&#34;postgres://orders-db:5432&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;name&#34;</span><span class=p>:</span> <span class=s2>&#34;finance.public.orders&#34;</span>
+</span></span><span class=line><span class=cl>  <span class=p>}],</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;outputs&#34;</span><span class=p>:</span> <span class=p>[{</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;namespace&#34;</span><span class=p>:</span> <span class=s2>&#34;postgres://orders-db:5432&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;name&#34;</span><span class=p>:</span> <span class=s2>&#34;finance.public.order_daily&#34;</span>
+</span></span><span class=line><span class=cl>  <span class=p>}],</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;producer&#34;</span><span class=p>:</span> <span class=s2>&#34;https://example.com/finance-etl/v1.2.0&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;schemaURL&#34;</span><span class=p>:</span> <span class=s2>&#34;https://openlineage.io/spec/2-0-2/OpenLineage.json&#34;</span>
+</span></span><span class=line><span class=cl><span class=p>}</span></span></span></code></pre></div><p><code>namespace</code> 是容易低估的字段。它不是显示名，而是把不同系统里的对象接到同一身份上的关键：同一个 PostgreSQL 表如果被 Spark、dbt 和自建脚本写成三个 namespace，图上就会出现三个节点；如果命名不一致，下游边也连不上。</p><h2 id=三facet把细节放进版本化容器 class=headerLink><a href=#%e4%b8%89facet%e6%8a%8a%e7%bb%86%e8%8a%82%e6%94%be%e8%bf%9b%e7%89%88%e6%9c%ac%e5%8c%96%e5%ae%b9%e5%99%a8 class=header-mark></a>三、Facet：把细节放进版本化容器</h2><p>核心模型只保留接图必需的字段。SQL 文本、列级依赖、质量结果、输出行数、Iceberg snapshot 这些信息如果都塞进主结构，规范会很快失去稳定性。OpenLineage 的办法是把它们放到 <code>facets</code> 里。</p><div class=table-wrapper><table><thead><tr><th>挂载位置</th><th>Facet 例子</th><th>回答的问题</th></tr></thead><tbody><tr><td>Run</td><td><code>parent</code>、<code>nominalTime</code>、<code>errorMessage</code>、<code>processingEngine</code></td><td>这次执行是谁派生的、计划时间是什么、为什么失败</td></tr><tr><td>Job</td><td><code>sql</code>、<code>sourceCodeLocation</code>、<code>jobType</code>、<code>ownership</code></td><td>这个流程跑什么代码或 SQL，属于哪类处理</td></tr><tr><td>Dataset</td><td><code>schema</code>、<code>version</code>、<code>documentation</code>、<code>columnLineage</code></td><td>数据长什么样，版本和列依赖如何变化</td></tr><tr><td>Input</td><td><code>dataQualityMetrics</code>、<code>dataQualityAssertions</code></td><td>输入在这次 Run 里通过哪些检查</td></tr><tr><td>Output</td><td><code>outputStatistics</code>、<code>lifecycleStateChange</code></td><td>输出写了几行，是创建、覆盖还是追加</td></tr></tbody></table></div><p>每个 Facet 都带 <code>_producer</code> 和 <code>_schemaURL</code>。前者说明是谁产生的这段元数据，后者指向具体版本的 schema。消费端可以忽略不认识的 Facet，也可以按 schema 版本决定怎么解释字段。</p><p>这套机制让规范保持两层：</p><ul><li>核心身份很少变，图节点和边靠它稳定下来；</li><li>领域细节按 Facet 演进，SQL 方言、存储引擎、质量工具可以带自己的字段。</li></ul><p>列级血缘就是一个典型例子。引擎能解析逻辑计划时，Spark 集成可以把输出列追溯到输入列，放进 <code>columnLineage</code>；如果调用方只发一个手工脚本事件，没有解析出列依赖，核心表级血缘仍然有效。也就是说，<strong>Facet 是增强，不是所有生产者都会提供完整能力</strong>。</p><p>企业内部字段也可以做成 Custom Facet。命名时要用自己的项目前缀避免和标准 Facet 冲突，<code>_schemaURL</code> 要指向不可变的版本，例如固定 tag 或 commit，而不是 <code>main</code>。这样下游在两年后重放事件时，还能知道字段当时长什么样。</p><h2 id=四一条真实链路长什么样 class=headerLink><a href=#%e5%9b%9b%e4%b8%80%e6%9d%a1%e7%9c%9f%e5%ae%9e%e9%93%be%e8%b7%af%e9%95%bf%e4%bb%80%e4%b9%88%e6%a0%b7 class=header-mark></a>四、一条真实链路长什么样</h2><p>血缘图最终长什么样，取决于各个工具报出的 Job 名和 Dataset 名。先看一条典型链路：电商平台每天凌晨把 MySQL 里的订单同步进湖仓，用 dbt 加工出日汇总表，Trino 再基于它刷新一个物化视图。</p><p>它落到 OpenLineage 上，就是下面这张血缘图：矩形是数据集，虚线框是作业，边来自作业的 <code>inputs</code> 和 <code>outputs</code>。图里没有「数据流」以外的东西——节点只有「谁做的」和「数据在哪」两类。</p><p><img class="tw:inline svg-mono" loading=lazy src=/posts/2026/12/42e4546a/ol-lineage-01-tables.svg alt="图 1：一条真实链路的表级血缘。数据集是矩形，作业是虚线框，边是 inputs 和 outputs"></p><h3 id=41-每个-job-报出的身份 class=headerLink><a href=#41-%e6%af%8f%e4%b8%aa-job-%e6%8a%a5%e5%87%ba%e7%9a%84%e8%ba%ab%e4%bb%bd class=header-mark></a>4.1 每个 Job 报出的身份</h3><p>同一条链路上，四个生产者的命名规则各不相同：</p><div class=table-wrapper><table><thead><tr><th>环节</th><th>生产者</th><th>Job 名</th><th>命名依据</th><th>输入 → 输出</th></tr></thead><tbody><tr><td>同步</td><td>Spark 集成</td><td><code>orders_etl.sql.orders_daily</code></td><td><code>{appName}.{command}.{table}</code></td><td><code>mysql://shop-db:3306</code> / <code>shop.orders_raw</code>、<code>shop.products</code> → <code>s3://lake</code> / <code>orders_daily</code></td></tr><tr><td>建模</td><td>dbt 集成</td><td><code>analytics.public.mall.daily_sales</code></td><td><code>{database}.{schema}.{project}.{model}</code></td><td><code>s3://lake</code> / <code>orders_daily</code> → <code>hive://analytics:9083</code> / <code>analytics.public.daily_sales</code></td></tr><tr><td>调度</td><td>Airflow provider</td><td><code>daily_sales.build_daily_sales</code></td><td><code>{dag_id}.{task_id}</code></td><td>不直接产生表级边，靠 <code>parent</code> 挂到子作业下面</td></tr><tr><td>查询</td><td>Trino 插件</td><td>一次查询一个 Job</td><td>由查询本身生成</td><td>读取查询涉及的表；刷物化视图时是一个固定名的作业</td></tr></tbody></table></div><p>Airflow 和 Spark 这两条来自官方 Naming 规范：Airflow 任务名是 <code>{dag_id}.{task_id}</code>，Spark 作业名是 <code>{appName}.{command}.{table}</code>。dbt 不在规范里，作业名是集成自己拼的——<code>{database}.{schema}.{project}.{model}</code>，也就是 <code>analytics.public.mall.daily_sales</code>，比它写出的同名 Dataset（<code>analytics.public.daily_sales</code>）多一段 dbt project 名。</p><p>Job 的 namespace 和 Dataset 的 namespace 不是一回事。dbt 这一侧，作业 namespace 由 <code>OPENLINEAGE_NAMESPACE</code> 决定（默认 <code>default</code>），Dataset 的 namespace 则是数据源本身的地址，比如 <code>hive://analytics:9083</code>。</p><h3 id=42-一条完整事件 class=headerLink><a href=#42-%e4%b8%80%e6%9d%a1%e5%ae%8c%e6%95%b4%e4%ba%8b%e4%bb%b6 class=header-mark></a>4.2 一条完整事件</h3><p>上面那个 dbt 模型跑完，发出的事件大致长这样：</p><div class="code-block highlight is-closed show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">json</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-2 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=p>{</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;eventType&#34;</span><span class=p>:</span> <span class=s2>&#34;COMPLETE&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;eventTime&#34;</span><span class=p>:</span> <span class=s2>&#34;2026-12-28T03:20:11.482Z&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;run&#34;</span><span class=p>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;runId&#34;</span><span class=p>:</span> <span class=s2>&#34;0194e7c5-6f21-7cc1-a740-9f7d0d6f8c93d&#34;</span>
+</span></span><span class=line><span class=cl>  <span class=p>},</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;job&#34;</span><span class=p>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;namespace&#34;</span><span class=p>:</span> <span class=s2>&#34;analytics&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;name&#34;</span><span class=p>:</span> <span class=s2>&#34;analytics.public.mall.daily_sales&#34;</span>
+</span></span><span class=line><span class=cl>  <span class=p>},</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;inputs&#34;</span><span class=p>:</span> <span class=p>[{</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;namespace&#34;</span><span class=p>:</span> <span class=s2>&#34;s3://lake&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;name&#34;</span><span class=p>:</span> <span class=s2>&#34;orders_daily&#34;</span>
+</span></span><span class=line><span class=cl>  <span class=p>}],</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;outputs&#34;</span><span class=p>:</span> <span class=p>[{</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;namespace&#34;</span><span class=p>:</span> <span class=s2>&#34;hive://analytics:9083&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;name&#34;</span><span class=p>:</span> <span class=s2>&#34;analytics.public.daily_sales&#34;</span>
+</span></span><span class=line><span class=cl>  <span class=p>}],</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;producer&#34;</span><span class=p>:</span> <span class=s2>&#34;https://github.com/OpenLineage/OpenLineage/tree/1.56.0/integration/dbt&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;schemaURL&#34;</span><span class=p>:</span> <span class=s2>&#34;https://openlineage.io/spec/2-0-2/OpenLineage.json&#34;</span>
+</span></span><span class=line><span class=cl><span class=p>}</span></span></span></code></pre></div><p>细节挂在 Facet 上，和第二章说的一样：</p><div class=table-wrapper><table><thead><tr><th>位置</th><th>Facet</th><th>这一条里的内容</th></tr></thead><tbody><tr><td><code>run</code></td><td><code>parent</code></td><td>父作业 <code>airflow</code> / <code>daily_sales.build_daily_sales</code>，父 Run ID <code>0194e7c5-6f21-7cc1-a740-9f7d0d6f8a10</code></td></tr><tr><td><code>job</code></td><td><code>jobType</code></td><td><code>processingType=BATCH</code>、<code>integration=DBT</code>、<code>jobType=MODEL</code></td></tr><tr><td><code>job</code></td><td><code>sql</code></td><td>dbt 编译后的模型 SQL</td></tr><tr><td><code>output</code></td><td><code>outputStatistics</code></td><td>写入行数和字节数</td></tr></tbody></table></div><p><code>parent</code> 是把整条链串起来的关键。dbt 通过 <code>OPENLINEAGE_CONTEXT</code> 环境变量拿到父作业和父 Run 的标识，于是 Airflow 的任务、它拉起的 Spark 作业、再往下 dbt 的模型，在图上就成了有父子关系的三个 Job，而不是三个孤立的点。</p><p><img class="tw:inline svg-mono" loading=lazy src=/posts/2026/12/42e4546a/ol-lineage-02-jobs.svg alt="图 2：作业之间的父子关系由 parent Run Facet 串起来，和数据边是两回事"></p><h3 id=43-同一张表的三种拼法 class=headerLink><a href=#43-%e5%90%8c%e4%b8%80%e5%bc%a0%e8%a1%a8%e7%9a%84%e4%b8%89%e7%a7%8d%e6%8b%bc%e6%b3%95 class=header-mark></a>4.3 同一张表的三种拼法</h3><p>血缘图常常断在节点的名字上，而不是断在边上。同一张 Hive 表 <code>analytics.public.daily_sales</code>，三个生产者给出的身份并不相同：</p><div class=table-wrapper><table><thead><tr><th>生产者</th><th>namespace</th><th>name</th></tr></thead><tbody><tr><td>dbt 集成</td><td><code>hive://analytics:9083</code></td><td><code>analytics.public.daily_sales</code></td></tr><tr><td>Hive 集成（按 Naming 规范）</td><td><code>hive://analytics:9083</code></td><td><code>analytics.daily_sales</code></td></tr><tr><td>Trino 集成</td><td><code>trino://analytics-trino:8080</code></td><td><code>hive.analytics.daily_sales</code></td></tr></tbody></table></div><p>规范给的是「按数据源类型」的推荐拼法，各集成不一定照抄。接图前要按数据源把拼法统一，常见做法是在接收端做 namespace/name 归一化；不做的话，图上会出现三个「同一张表」的节点，边也就断在这里。</p><h2 id=五批处理流和-olap-分别怎么映射 class=headerLink><a href=#%e4%ba%94%e6%89%b9%e5%a4%84%e7%90%86%e6%b5%81%e5%92%8c-olap-%e5%88%86%e5%88%ab%e6%80%8e%e4%b9%88%e6%98%a0%e5%b0%84 class=header-mark></a>五、批处理、流和 OLAP 分别怎么映射</h2><p>三种场景共用 <code>Job</code> / <code>Run</code> / <code>Dataset</code> 这套模型，差异落在 <code>jobType</code> Facet 的 <code>processingType</code> 和 <code>emissionPattern</code> 两个字段上。</p><h3 id=51-批处理 class=headerLink><a href=#51-%e6%89%b9%e5%a4%84%e7%90%86 class=header-mark></a>5.1 批处理</h3><p>批处理是默认形态：Job 是一次调度任务或一个 Spark 应用里的一个作业，Run 是那一次执行，事件按生命周期推进。</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">json</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-3 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=s2>&#34;jobType&#34;</span><span class=err>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;processingType&#34;</span><span class=p>:</span> <span class=s2>&#34;BATCH&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;integration&#34;</span><span class=p>:</span> <span class=s2>&#34;AIRFLOW&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;jobType&#34;</span><span class=p>:</span> <span class=s2>&#34;TASK&#34;</span>
+</span></span><span class=line><span class=cl><span class=p>}</span></span></span></code></pre></div><p><code>emissionPattern</code> 描述事件什么时候发、每条事件是否自足：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">json</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-4 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=s2>&#34;emissionPattern&#34;</span><span class=err>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;eventTrigger&#34;</span><span class=p>:</span> <span class=s2>&#34;EVENT_BASED&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;eventContentMode&#34;</span><span class=p>:</span> <span class=s2>&#34;ACCUMULATIVE&#34;</span>
+</span></span><span class=line><span class=cl><span class=p>}</span></span></span></code></pre></div><p><code>EVENT_BASED</code> 表示状态变化时发事件，<code>ACCUMULATIVE</code> 表示单条事件可能只带部分信息，消费端要按 <code>runId</code> 把一个 Run 的多条事件合并起来。这也是最常见的形态：START 报输入，COMPLETE 补输出和统计值，终态一定是 <code>COMPLETE</code>、<code>FAIL</code> 或 <code>ABORT</code> 之一。</p><h3 id=52-流 class=headerLink><a href=#52-%e6%b5%81 class=header-mark></a>5.2 流</h3><p>流式作业没有天然终点。Flink 作业、Spark Structured Streaming 应用、Kafka Streams 应用一旦启动就一直跑，Job 是「这个作业」，Run 是「这个作业的这次部署实例」，不是每条消息一个 Run。</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">json</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-5 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=s2>&#34;jobType&#34;</span><span class=err>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;processingType&#34;</span><span class=p>:</span> <span class=s2>&#34;STREAMING&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;integration&#34;</span><span class=p>:</span> <span class=s2>&#34;FLINK&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;jobType&#34;</span><span class=p>:</span> <span class=s2>&#34;JOB&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;emissionPattern&#34;</span><span class=p>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;eventTrigger&#34;</span><span class=p>:</span> <span class=s2>&#34;PERIODIC&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;eventContentMode&#34;</span><span class=p>:</span> <span class=s2>&#34;COMPLETE_SNAPSHOT&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;windowDuration&#34;</span><span class=p>:</span> <span class=mi>300</span>
+</span></span><span class=line><span class=cl>  <span class=p>}</span>
+</span></span><span class=line><span class=cl><span class=p>}</span></span></span></code></pre></div><p>三个字段的含义：</p><ul><li><code>PERIODIC</code>：按固定间隔发事件，而不是等状态变化；</li><li><code>COMPLETE_SNAPSHOT</code>：每条事件自带一个时间窗内的完整状态，消费端可以独立处理，不必等前一窗；</li><li><code>windowDuration</code>：窗口长度，单位秒。</li></ul><p>对消费端的影响很直接：不要等 <code>COMPLETE</code>，它可能永远不来；统计口径要按窗口累加，否则算的是「最后一个窗口」而不是「今天累计」。常驻微服务这类场景用 <code>processingType=SERVICE</code>，规则一样。</p><p>流式场景里的数据本身也是普通 Dataset。Kafka topic 按 <code>kafka://{bootstrap server host}:{port}</code> 加 topic 名来命名，读写它的 Flink 作业和写文件的批作业在图上是同一类节点。</p><p>Flink 集成还有一个实现细节：2.x 的连接器走 Flink 官方的 FLIP-314 原生接口，不用改业务代码，也支持 Flink SQL；1.x 的连接器基于 <code>JobListener</code>，拿不到血缘，需要在代码里把 <code>ExecutionEnvironment</code> 交给 <code>OpenLineageFlinkJobListener</code>，且不支持 Flink SQL。接流作业前先确认版本，这决定了你是否要动代码。</p><h3 id=53-olap class=headerLink><a href=#53-olap class=header-mark></a>5.3 OLAP</h3><p>OLAP 场景常常没有调度器，任务边界落在「一次查询」上。Trino 和 Presto 的事件监听器把每次查询当作一个 Job，查询的生命周期就是 Run 的生命周期：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">json</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-6 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=s2>&#34;jobType&#34;</span><span class=err>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;processingType&#34;</span><span class=p>:</span> <span class=s2>&#34;BATCH&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;integration&#34;</span><span class=p>:</span> <span class=s2>&#34;TRINO&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;jobType&#34;</span><span class=p>:</span> <span class=s2>&#34;QUERY&#34;</span>
+</span></span><span class=line><span class=cl><span class=p>}</span></span></span></code></pre></div><p>事件形态和批处理一样是 <code>EVENT_BASED</code>：Trino 插件对每个查询发两条事件，<code>START</code> 和 <code>COMPLETE</code>（查询失败时是 <code>FAIL</code>），输入输出、schema、表级和列级血缘都在后者里。官方文档里写作 STARTED 和 SUCCEEDED/FAILED，但落到事件里的 <code>eventType</code> 是前面那六个值。</p><p>差异在 Dataset 的含义。OLAP 的数据集是 cube、视图或表，按 <code>trino://{host}:{port}</code> 加 <code>{catalog}.{schema}.{table}</code> 命名。OpenLineage 规范里没有专门的 cube、维度、度量抽象，所以 cube 在模型里就是一个 Dataset，它的维度和度量落在列上——<code>schema</code> Facet 描述有哪些列，<code>columnLineage</code> 描述这些列从哪来。</p><p>这带来一个实际差别：只拿到表级血缘时，你能回答「改这张表会影响哪些 cube」，但回答不了「改这个维度字段会影响哪些度量」。后者依赖列级血缘，而列级血缘能不能拿到，取决于查询引擎的集成深度。</p><p>列级血缘不一定靠解析 SQL 文本。OpenLineage 生态里有三条路子：</p><div class=table-wrapper><table><thead><tr><th>来源</th><th>谁在用</th><th>怎么拿</th></tr></thead><tbody><tr><td>引擎的分析后计划</td><td>Trino、Presto 插件</td><td>读引擎给的查询输出元数据，拿到每个输出列的来源列</td></tr><tr><td>SQL 文本解析</td><td>dbt 集成、Flink 的 JDBC source</td><td>用 <code>openlineage-sql</code> 解析编译后的 SQL</td></tr><tr><td>手工声明</td><td>自研脚本、BI 工具</td><td>自己填 <code>columnLineage</code> Facet</td></tr></tbody></table></div><p>Trino 和 Presto 走的是第一条路。插件从查询元数据里取每个输出列的来源列，SQL 文本只是顺带记录在 <code>sql</code> Facet 里。dbt 相反，它拿不到引擎计划，只能对编译后的 SQL 做解析。</p><p>两条路的精度差别在复杂 SQL 上很明显：文本解析看不见运行时的表达式展开、UDF 内部逻辑和动态拼出来的条件。所以能用引擎计划就别用文本解析。</p><p>列级血缘长什么样，看这张图：输出的每个列都指回它的来源列，<code>DIRECT</code> 表示直接取值，<code>INDIRECT</code> 表示通过过滤、聚合这类间接依赖。</p><p><img class="tw:inline svg-mono" loading=lazy src=/posts/2026/12/42e4546a/ol-lineage-03-columns.svg alt="图 3：列级血缘把输出列映射回输入列，并标注 DIRECT 或 INDIRECT"></p><p>另一种常见形态是 OLAP 存储作为批处理的输出：Spark 作业把结果写进 ClickHouse 或其他 OLAP 引擎，这时 cube 是那个批处理 Job 的输出 Dataset，血缘链和前面的批处理场景完全一致。</p><h3 id=54-没有集成的引擎怎么办 class=headerLink><a href=#54-%e6%b2%a1%e6%9c%89%e9%9b%86%e6%88%90%e7%9a%84%e5%bc%95%e6%93%8e%e6%80%8e%e4%b9%88%e5%8a%9e class=header-mark></a>5.4 没有集成的引擎怎么办</h3><p>不是所有分析型数据库都有 OpenLineage 集成。StarRocks 就是一个例子：OpenLineage 仓库里没有它的集成、命名规则和 JDBC extractor，StarRocks 上游提过的 OpenLineage 支持请求也在 2026 年 11 月因为长期无人跟进被标记过期关闭。厂商自家的血缘产品（阿里云 DataWorks、火山引擎 EMR 血缘探索）能覆盖 StarRocks，但那是各自的采集链路，吐的不是 OpenLineage 事件。</p><p>这种情况下有四条路可选，成本和精度依次递减：</p><div class=table-wrapper><table><thead><tr><th>路线</th><th>谁来产生事件</th><th>能拿到什么</th><th>代价</th></tr></thead><tbody><tr><td>写入端上报</td><td>Spark、Flink、dbt 等把数据写进 StarRocks 的一方</td><td>表级，部分场景有列级</td><td>不用碰 StarRocks，但漏掉直连查询</td></tr><tr><td>查询引擎转发</td><td>查询走 Trino 或 Presto</td><td>列级，来自引擎的分析后计划</td><td>要改造接入方式</td></tr><tr><td>入口抓 SQL</td><td>JDBC 代理或应用侧埋点</td><td>表级 + 解析成功时的列级</td><td>覆盖全，但精度看 SQL 能不能解析</td></tr><tr><td>FE 侧旁路</td><td>审计日志或云厂商的 statement 事件监听器</td><td>表级 + 解析成功时的列级</td><td>依赖厂商实现，输出格式不是 OpenLineage</td></tr></tbody></table></div><p>第一条最省事：血缘由「谁把数据写进去」负责报出，完全不碰 StarRocks。Spark 经 JDBC 写 StarRocks 时，Spark 集成会把目标表报成输出 Dataset——StarRocks 兼容 MySQL 协议，JDBC extractor 会把它命名成 <code>mysql://{fe_host}:9030</code> 加 <code>{database}.{table}</code>，要和查询侧统一成同一套拼法，图才连得起来。查询如果走 Trino 或 Presto，则由查询引擎的插件直接给出列级血缘，那是最准的一档。</p><p>第三条就是「proxy 加 SQL 解析」。它的精度边界很实在：表血缘可以靠任务上下游依赖拿到，字段血缘只能靠解析用户写的 SQL，SQL 解析不出来就没有字段血缘——火山引擎的 StarRocks 血缘文档就是这么描述的，而且涉及 external catalog 的 SQL 暂不支持字段血缘。</p><p>想同时做到「不动引擎」和「字段级血缘」，基本没有第三条路。精确的列级血缘依赖引擎暴露分析后的计划，Trino 的 <code>QueryOutputMetadata</code> 和 Presto 的同类接口就是这么给的，社区版 StarRocks 没有等价物。</p><h3 id=55-三种场景对照 class=headerLink><a href=#55-%e4%b8%89%e7%a7%8d%e5%9c%ba%e6%99%af%e5%af%b9%e7%85%a7 class=header-mark></a>5.5 三种场景对照</h3><div class=table-wrapper><table><thead><tr><th>维度</th><th>批处理</th><th>流</th><th>OLAP 查询</th></tr></thead><tbody><tr><td>Job</td><td>一次调度任务</td><td>常驻作业</td><td>一次查询</td></tr><tr><td>Run</td><td>那一次执行</td><td>作业的部署实例</td><td>查询执行</td></tr><tr><td>终态事件</td><td>有</td><td>通常没有</td><td>有</td></tr><tr><td><code>processingType</code></td><td><code>BATCH</code></td><td><code>STREAMING</code> / <code>SERVICE</code></td><td><code>BATCH</code></td></tr><tr><td><code>eventTrigger</code></td><td><code>EVENT_BASED</code></td><td><code>PERIODIC</code></td><td><code>EVENT_BASED</code></td></tr><tr><td><code>eventContentMode</code></td><td><code>ACCUMULATIVE</code></td><td><code>COMPLETE_SNAPSHOT</code></td><td><code>ACCUMULATIVE</code></td></tr><tr><td>Dataset 是什么</td><td>表、分区、文件</td><td>topic、表</td><td>cube、视图、表</td></tr><tr><td>消费端要点</td><td>按 <code>runId</code> 合并事件</td><td>按窗口累计</td><td>按查询维度建图</td></tr></tbody></table></div><h2 id=六怎么接入和消费 class=headerLink><a href=#%e5%85%ad%e6%80%8e%e4%b9%88%e6%8e%a5%e5%85%a5%e5%92%8c%e6%b6%88%e8%b4%b9 class=header-mark></a>六、怎么接入和消费</h2><p>优先找现成集成，而不是每个脚本手写事件。OpenLineage 项目和生态里已经覆盖了几类常见入口：</p><div class=table-wrapper><table><thead><tr><th>场景</th><th>接入方式</th><th>通常能拿到</th></tr></thead><tbody><tr><td>Apache Airflow</td><td>Airflow 2.7+ 的 OpenLineage provider</td><td>DAG 与任务层级、父 Run、任务状态</td></tr><tr><td>Apache Spark</td><td>Spark Listener</td><td>逻辑计划、表、schema、部分列级血缘</td></tr><tr><td>dbt</td><td><code>dbt-ol</code> 或 dbt 集成</td><td>模型血缘、SQL、测试结果</td></tr><tr><td>Flink / 流处理</td><td>Flink 集成</td><td>作业、连接器、周期性事件</td></tr><tr><td>Great Expectations</td><td>Action</td><td>输入数据质量指标和断言</td></tr><tr><td>自建脚本</td><td>Python / Java / Go 客户端</td><td>手工声明的 Job、输入、输出</td></tr></tbody></table></div><p>拿 Python 客户端演示最小事件时，代码大概是：</p><div class="code-block highlight is-closed show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">python</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-7 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=kn>from</span> <span class=nn>datetime</span> <span class=kn>import</span> <span class=n>datetime</span><span class=p>,</span> <span class=n>timezone</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=kn>from</span> <span class=nn>openlineage.client</span> <span class=kn>import</span> <span class=n>OpenLineageClient</span>
+</span></span><span class=line><span class=cl><span class=kn>from</span> <span class=nn>openlineage.client.event_v2</span> <span class=kn>import</span> <span class=p>(</span>
+</span></span><span class=line><span class=cl>    <span class=n>InputDataset</span><span class=p>,</span> <span class=n>Job</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>OutputDataset</span><span class=p>,</span> <span class=n>Run</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>RunEvent</span><span class=p>,</span> <span class=n>RunState</span><span class=p>,</span>
+</span></span><span class=line><span class=cl><span class=p>)</span>
+</span></span><span class=line><span class=cl><span class=kn>from</span> <span class=nn>openlineage.client.uuid</span> <span class=kn>import</span> <span class=n>generate_new_uuid</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>client</span> <span class=o>=</span> <span class=n>OpenLineageClient</span><span class=p>(</span><span class=n>config</span><span class=o>=</span><span class=p>{</span>
+</span></span><span class=line><span class=cl>    <span class=s2>&#34;transport&#34;</span><span class=p>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>        <span class=s2>&#34;type&#34;</span><span class=p>:</span> <span class=s2>&#34;http&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>        <span class=s2>&#34;url&#34;</span><span class=p>:</span> <span class=s2>&#34;http://localhost:5000&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>        <span class=s2>&#34;endpoint&#34;</span><span class=p>:</span> <span class=s2>&#34;api/v1/lineage&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=p>}</span>
+</span></span><span class=line><span class=cl><span class=p>})</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>producer</span> <span class=o>=</span> <span class=s2>&#34;https://example.com/finance-etl/v1.2.0&#34;</span>
+</span></span><span class=line><span class=cl><span class=n>db</span> <span class=o>=</span> <span class=s2>&#34;postgres://orders-db:5432&#34;</span>
+</span></span><span class=line><span class=cl><span class=n>run</span> <span class=o>=</span> <span class=n>Run</span><span class=p>(</span><span class=n>runId</span><span class=o>=</span><span class=nb>str</span><span class=p>(</span><span class=n>generate_new_uuid</span><span class=p>()))</span>
+</span></span><span class=line><span class=cl><span class=n>job</span> <span class=o>=</span> <span class=n>Job</span><span class=p>(</span><span class=n>namespace</span><span class=o>=</span><span class=s2>&#34;finance-scheduler&#34;</span><span class=p>,</span> <span class=n>name</span><span class=o>=</span><span class=s2>&#34;orders_etl.merge_orders&#34;</span><span class=p>)</span>
+</span></span><span class=line><span class=cl><span class=n>orders</span> <span class=o>=</span> <span class=n>InputDataset</span><span class=p>(</span><span class=n>namespace</span><span class=o>=</span><span class=n>db</span><span class=p>,</span> <span class=n>name</span><span class=o>=</span><span class=s2>&#34;finance.public.orders&#34;</span><span class=p>)</span>
+</span></span><span class=line><span class=cl><span class=n>daily</span> <span class=o>=</span> <span class=n>OutputDataset</span><span class=p>(</span><span class=n>namespace</span><span class=o>=</span><span class=n>db</span><span class=p>,</span> <span class=n>name</span><span class=o>=</span><span class=s2>&#34;finance.public.order_daily&#34;</span><span class=p>)</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>client</span><span class=o>.</span><span class=n>emit</span><span class=p>(</span><span class=n>RunEvent</span><span class=p>(</span>
+</span></span><span class=line><span class=cl>    <span class=n>eventType</span><span class=o>=</span><span class=n>RunState</span><span class=o>.</span><span class=n>START</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>eventTime</span><span class=o>=</span><span class=n>datetime</span><span class=o>.</span><span class=n>now</span><span class=p>(</span><span class=n>timezone</span><span class=o>.</span><span class=n>utc</span><span class=p>)</span><span class=o>.</span><span class=n>isoformat</span><span class=p>(),</span>
+</span></span><span class=line><span class=cl>    <span class=n>run</span><span class=o>=</span><span class=n>run</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>job</span><span class=o>=</span><span class=n>job</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>producer</span><span class=o>=</span><span class=n>producer</span><span class=p>,</span>
+</span></span><span class=line><span class=cl><span class=p>))</span>
+</span></span><span class=line><span class=cl>
+</span></span><span class=line><span class=cl><span class=n>client</span><span class=o>.</span><span class=n>emit</span><span class=p>(</span><span class=n>RunEvent</span><span class=p>(</span>
+</span></span><span class=line><span class=cl>    <span class=n>eventType</span><span class=o>=</span><span class=n>RunState</span><span class=o>.</span><span class=n>COMPLETE</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>eventTime</span><span class=o>=</span><span class=n>datetime</span><span class=o>.</span><span class=n>now</span><span class=p>(</span><span class=n>timezone</span><span class=o>.</span><span class=n>utc</span><span class=p>)</span><span class=o>.</span><span class=n>isoformat</span><span class=p>(),</span>
+</span></span><span class=line><span class=cl>    <span class=n>run</span><span class=o>=</span><span class=n>run</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>job</span><span class=o>=</span><span class=n>job</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>producer</span><span class=o>=</span><span class=n>producer</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>    <span class=n>inputs</span><span class=o>=</span><span class=p>[</span><span class=n>orders</span><span class=p>],</span>
+</span></span><span class=line><span class=cl>    <span class=n>outputs</span><span class=o>=</span><span class=p>[</span><span class=n>daily</span><span class=p>],</span>
+</span></span><span class=line><span class=cl><span class=p>))</span></span></span></code></pre></div><p>生产链路里通常不需要这么手工。Spark 集成会挂在 driver 的 listener 上，Airflow provider 会挂在任务生命周期上，dbt 集成会在运行模型时发事件。客户端的作用是给没有现成 hook 的系统一个出口。</p><p>传输层也可以按环境选择。HTTP 适合直接发给 catalog 或 Marquez；Kafka 适合多消费者和解耦；<code>console</code> 适合本地排障；<code>file</code> 可以先落地成 JSONL 再异步处理；<code>composite</code> 能同时发到多个目标。Python 客户端没有找到配置时默认走 <code>ConsoleTransport</code>，所以第一次调试不用急着搭后端。</p><p>如果要本地试，可以直接起 Marquez，把客户端指向它的 lineage API；也可以写一个几十行的 HTTP 服务，把 JSONL 打到日志里。OpenLineage API 本身有 OpenAPI 定义，不必先接入完整的 catalog。</p><h2 id=七血缘图怎么查 class=headerLink><a href=#%e4%b8%83%e8%a1%80%e7%bc%98%e5%9b%be%e6%80%8e%e4%b9%88%e6%9f%a5 class=header-mark></a>七、血缘图怎么查</h2><p>写入端只管发事件，血缘图存在哪、怎么查，是后端的事。OpenLineage 规范刻意不定义查询接口——它只规定「怎么描述一次数据加工」，存储和查询留给实现。</p><p>但不管后端用什么存，图里常见的是四类节点、四种边。先看这个抽象模型，再看它怎么落成具体实现。</p><h3 id=71-图数据模型 class=headerLink><a href=#71-%e5%9b%be%e6%95%b0%e6%8d%ae%e6%a8%a1%e5%9e%8b class=header-mark></a>7.1 图数据模型</h3><div class=table-wrapper><table><thead><tr><th>节点</th><th>身份</th><th>在事件里对应</th></tr></thead><tbody><tr><td><strong>Dataset</strong></td><td>namespace + name</td><td><code>inputs</code>、<code>outputs</code> 里的元素</td></tr><tr><td><strong>Job</strong></td><td>namespace + name</td><td><code>job</code></td></tr><tr><td><strong>Run</strong></td><td>runId</td><td><code>run</code></td></tr><tr><td><strong>Column</strong></td><td>dataset + field</td><td><code>schema</code>、<code>columnLineage</code> 里的字段</td></tr></tbody></table></div><div class=table-wrapper><table><thead><tr><th>边</th><th>方向</th><th>来源</th></tr></thead><tbody><tr><td><strong>READS</strong></td><td>Job → Dataset</td><td><code>inputs</code></td></tr><tr><td><strong>WRITES</strong></td><td>Job → Dataset</td><td><code>outputs</code></td></tr><tr><td><strong>SPAWNED</strong></td><td>Run → Run</td><td><code>parent</code> Run Facet</td></tr><tr><td><strong>DERIVED_FROM</strong></td><td>Column → Column</td><td><code>columnLineage</code></td></tr></tbody></table></div><p>Job 和 Run 的父子关系单独画过（见图 2），图数据模型的主体长这样：</p><p><img class="tw:inline svg-mono" loading=lazy src=/posts/2026/12/42e4546a/ol-lineage-04-model.svg alt="图 4：血缘图的节点和边。Job 读写的 Dataset，Dataset 的字段之间由 DERIVED_FROM 连起来"></p><h3 id=72-典型问题怎么表达 class=headerLink><a href=#72-%e5%85%b8%e5%9e%8b%e9%97%ae%e9%a2%98%e6%80%8e%e4%b9%88%e8%a1%a8%e8%be%be class=header-mark></a>7.2 典型问题怎么表达</h3><p>边的方向定下来之后，两类最常见的问题就只是「往哪边走」：</p><div class=table-wrapper><table><thead><tr><th>典型问题</th><th>起点</th><th>走法</th><th>用在哪</th></tr></thead><tbody><tr><td>数据溯源：这批数据是谁算出来的</td><td>Dataset</td><td>沿 WRITES 反向，再看该作业的输入</td><td>口径核对、审计</td></tr><tr><td>影响分析：改这张表谁受影响</td><td>Dataset</td><td>沿 READS 反向，可以继续递归</td><td>变更评估、回归范围</td></tr><tr><td>某次运行的来龙去脉</td><td>Run</td><td>取该 Run 的 inputs/outputs，再展开作业</td><td>排障、复现</td></tr><tr><td>字段级影响：改这个字段影响哪些指标</td><td>Column</td><td>沿 DERIVED_FROM 反向</td><td>指标变更、schema 演进</td></tr></tbody></table></div><p>写成图查询的样子大致是这样（示意语法，各后端写法不同）：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">text</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-8 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin">MATCH (d:Dataset {name: &#39;daily_sales&#39;})
+      &lt;-[:READS]-(j:Job)
+      &lt;-[:READS]-(up:Job)
+RETURN up.namespace, up.name</code></pre></div><p>落到具体存储上就三条路：</p><div class=table-wrapper><table><thead><tr><th>落地方式</th><th>适合什么</th><th>长什么样</th></tr></thead><tbody><tr><td>后端自带查询 API</td><td>已经在用某个 catalog</td><td>Marquez、DataHub 的 GraphQL，OpenMetadata 的 REST</td></tr><tr><td>自己写图查询</td><td>图数据库</td><td>Cypher / GQL 风格的遍历</td></tr><tr><td>自己写 SQL</td><td>关系库存边表</td><td>递归 CTE 沿边表走</td></tr></tbody></table></div><h3 id=73-以-marquez-为例 class=headerLink><a href=#73-%e4%bb%a5-marquez-%e4%b8%ba%e4%be%8b class=header-mark></a>7.3 以 Marquez 为例</h3><p>Marquez 是参考实现，把上面的模型落成关系库里的节点表加边表：</p><div class=table-wrapper><table><thead><tr><th>存储</th><th>表</th><th>内容</th></tr></thead><tbody><tr><td>节点</td><td><code>datasets</code>、<code>jobs</code>、<code>job_versions</code>、<code>runs</code></td><td>数据集、作业及其版本、运行实例</td></tr><tr><td>边</td><td><code>job_versions_io_mapping</code></td><td><code>job_version</code> × <code>dataset</code> × <code>io_type</code>，类型是 INPUT 或 OUTPUT</td></tr><tr><td>列级边</td><td><code>column_lineage</code></td><td>输出字段指向输入字段，带 <code>transformation_type</code></td></tr><tr><td>原始事件</td><td><code>lineage_events</code></td><td>收到的 OpenLineage 事件原文，方便回放</td></tr></tbody></table></div><p>写入端点在 <code>/api/v1/lineage</code>，查询端点在 <code>/api/v1-beta/graphql</code>。下面几个查询都在 Marquez 0.51.1 加 Postgres 14 上真实跑过，喂进去的就是第四章那几条事件。</p><p><strong>查一个作业的输入输出</strong></p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">graphql</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-9 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=kd>query</span><span class=w> </span><span class=p>{</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>  </span><span class=py>job</span><span class=p>(</span><span class=py>namespace</span><span class=p>:</span><span class=w> </span><span class=s>&#34;analytics&#34;</span><span class=p>,</span><span class=w> </span><span class=nc>name</span><span class=p>:</span><span class=w> </span><span class=s>&#34;analytics.public.mall.daily_sales&#34;</span><span class=p>)</span><span class=w> </span><span class=p>{</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=py>name</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=py>currentVersion</span><span class=w> </span><span class=p>{</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>      </span><span class=py>version</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>      </span><span class=kd>input</span><span class=nc>s</span><span class=w> </span><span class=p>{</span><span class=w> </span><span class=py>name</span><span class=w> </span><span class=p>}</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>      </span><span class=py>outputs</span><span class=w> </span><span class=p>{</span><span class=w> </span><span class=py>name</span><span class=w> </span><span class=p>}</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=p>}</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>  </span><span class=p>}</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=p>}</span></span></span></code></pre></div><p>返回的 <code>currentVersion</code> 就是这个作业当前版本的输入和输出：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">json</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-10 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=p>{</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;data&#34;</span><span class=p>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;job&#34;</span><span class=p>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>      <span class=nt>&#34;name&#34;</span><span class=p>:</span> <span class=s2>&#34;analytics.public.mall.daily_sales&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>      <span class=nt>&#34;currentVersion&#34;</span><span class=p>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>        <span class=nt>&#34;version&#34;</span><span class=p>:</span> <span class=s2>&#34;f3e4c762-a4b3-3910-bd28-c1aeeb7efae1&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>        <span class=nt>&#34;inputs&#34;</span><span class=p>:</span> <span class=p>[{</span> <span class=nt>&#34;name&#34;</span><span class=p>:</span> <span class=s2>&#34;orders_daily&#34;</span> <span class=p>}],</span>
+</span></span><span class=line><span class=cl>        <span class=nt>&#34;outputs&#34;</span><span class=p>:</span> <span class=p>[{</span> <span class=nt>&#34;name&#34;</span><span class=p>:</span> <span class=s2>&#34;analytics.public.daily_sales&#34;</span> <span class=p>}]</span>
+</span></span><span class=line><span class=cl>      <span class=p>}</span>
+</span></span><span class=line><span class=cl>    <span class=p>}</span>
+</span></span><span class=line><span class=cl>  <span class=p>}</span>
+</span></span><span class=line><span class=cl><span class=p>}</span></span></span></code></pre></div><p><strong>查一张表的上下游</strong></p><p><code>lineageFromJob</code> 以作业为中心把邻居节点拉出来，<code>depth</code> 控制跳几层：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">graphql</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-11 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=kd>query</span><span class=w> </span><span class=p>{</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>  </span><span class=py>lineageFromJob</span><span class=p>(</span><span class=py>namespace</span><span class=p>:</span><span class=w> </span><span class=s>&#34;spark://analytics-prod&#34;</span><span class=p>,</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>                 </span><span class=nc>name</span><span class=p>:</span><span class=w> </span><span class=s>&#34;orders_etl.sql.orders_daily&#34;</span><span class=p>,</span><span class=w> </span><span class=nc>depth</span><span class=p>:</span><span class=w> </span><span class=nc>3</span><span class=p>)</span><span class=w> </span><span class=p>{</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=py>graph</span><span class=w> </span><span class=p>{</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>      </span><span class=py>__typename</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>      </span><span class=kd>...</span><span class=w> </span><span class=kd>on</span><span class=w> </span><span class=py>DatasetLineageEntry</span><span class=w> </span><span class=p>{</span><span class=w> </span><span class=py>name</span><span class=w> </span><span class=py>namespace</span><span class=w> </span><span class=kd>type</span><span class=w> </span><span class=p>}</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>      </span><span class=kd>...</span><span class=w> </span><span class=kd>on</span><span class=w> </span><span class=py>JobLineageEntry</span><span class=w> </span><span class=p>{</span><span class=w> </span><span class=py>name</span><span class=w> </span><span class=py>namespace</span><span class=w> </span><span class=kd>type</span><span class=w> </span><span class=p>}</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=p>}</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>  </span><span class=p>}</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=p>}</span></span></span></code></pre></div><p>节点用 <code>__typename</code> 区分是 DATASET 还是 JOB，这正是前面那类血缘图的数据来源：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">json</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-12 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=p>{</span>
+</span></span><span class=line><span class=cl>  <span class=nt>&#34;data&#34;</span><span class=p>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>    <span class=nt>&#34;lineageFromJob&#34;</span><span class=p>:</span> <span class=p>{</span>
+</span></span><span class=line><span class=cl>      <span class=nt>&#34;graph&#34;</span><span class=p>:</span> <span class=p>[</span>
+</span></span><span class=line><span class=cl>        <span class=p>{</span> <span class=nt>&#34;__typename&#34;</span><span class=p>:</span> <span class=s2>&#34;JobLineageEntry&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>          <span class=nt>&#34;name&#34;</span><span class=p>:</span> <span class=s2>&#34;orders_etl.sql.orders_daily&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>          <span class=nt>&#34;namespace&#34;</span><span class=p>:</span> <span class=s2>&#34;spark://analytics-prod&#34;</span><span class=p>,</span> <span class=nt>&#34;type&#34;</span><span class=p>:</span> <span class=s2>&#34;JOB&#34;</span> <span class=p>},</span>
+</span></span><span class=line><span class=cl>        <span class=p>{</span> <span class=nt>&#34;__typename&#34;</span><span class=p>:</span> <span class=s2>&#34;DatasetLineageEntry&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>          <span class=nt>&#34;name&#34;</span><span class=p>:</span> <span class=s2>&#34;orders_daily&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>          <span class=nt>&#34;namespace&#34;</span><span class=p>:</span> <span class=s2>&#34;s3://lake&#34;</span><span class=p>,</span> <span class=nt>&#34;type&#34;</span><span class=p>:</span> <span class=s2>&#34;DATASET&#34;</span> <span class=p>},</span>
+</span></span><span class=line><span class=cl>        <span class=p>{</span> <span class=nt>&#34;__typename&#34;</span><span class=p>:</span> <span class=s2>&#34;DatasetLineageEntry&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>          <span class=nt>&#34;name&#34;</span><span class=p>:</span> <span class=s2>&#34;shop.orders_raw&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>          <span class=nt>&#34;namespace&#34;</span><span class=p>:</span> <span class=s2>&#34;mysql://shop-db:3306&#34;</span><span class=p>,</span> <span class=nt>&#34;type&#34;</span><span class=p>:</span> <span class=s2>&#34;DATASET&#34;</span> <span class=p>},</span>
+</span></span><span class=line><span class=cl>        <span class=p>{</span> <span class=nt>&#34;__typename&#34;</span><span class=p>:</span> <span class=s2>&#34;DatasetLineageEntry&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>          <span class=nt>&#34;name&#34;</span><span class=p>:</span> <span class=s2>&#34;shop.products&#34;</span><span class=p>,</span>
+</span></span><span class=line><span class=cl>          <span class=nt>&#34;namespace&#34;</span><span class=p>:</span> <span class=s2>&#34;mysql://shop-db:3306&#34;</span><span class=p>,</span> <span class=nt>&#34;type&#34;</span><span class=p>:</span> <span class=s2>&#34;DATASET&#34;</span> <span class=p>}</span>
+</span></span><span class=line><span class=cl>      <span class=p>]</span>
+</span></span><span class=line><span class=cl>    <span class=p>}</span>
+</span></span><span class=line><span class=cl>  <span class=p>}</span>
+</span></span><span class=line><span class=cl><span class=p>}</span></span></span></code></pre></div><p><strong>影响分析：沿边表递归查下游</strong></p><p>真正的问题通常是「改这张表会影响谁」。既然边在表里，一段递归 CTE 就能走到底——输出里的 <code>depth</code> 就是影响链条的层数：</p><div class="code-block highlight is-closed show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">sql</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-13 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"><span class=line><span class=cl><span class=k>WITH</span><span class=w> </span><span class=k>RECURSIVE</span><span class=w> </span><span class=n>down</span><span class=p>(</span><span class=n>job_id</span><span class=p>,</span><span class=w> </span><span class=n>depth</span><span class=p>,</span><span class=w> </span><span class=n>path</span><span class=p>)</span><span class=w> </span><span class=k>AS</span><span class=w> </span><span class=p>(</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>SELECT</span><span class=w> </span><span class=n>j</span><span class=p>.</span><span class=n>uuid</span><span class=p>,</span><span class=w> </span><span class=mi>1</span><span class=p>,</span><span class=w> </span><span class=nb>ARRAY</span><span class=p>[</span><span class=n>j</span><span class=p>.</span><span class=n>uuid</span><span class=p>]</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>FROM</span><span class=w> </span><span class=n>job_versions_io_mapping</span><span class=w> </span><span class=n>m</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>JOIN</span><span class=w> </span><span class=n>job_versions</span><span class=w> </span><span class=n>jv</span><span class=w> </span><span class=k>ON</span><span class=w> </span><span class=n>jv</span><span class=p>.</span><span class=n>uuid</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=n>m</span><span class=p>.</span><span class=n>job_version_uuid</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>JOIN</span><span class=w> </span><span class=n>jobs</span><span class=w> </span><span class=n>j</span><span class=w> </span><span class=k>ON</span><span class=w> </span><span class=n>j</span><span class=p>.</span><span class=n>uuid</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=n>jv</span><span class=p>.</span><span class=n>job_uuid</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>JOIN</span><span class=w> </span><span class=n>datasets_view</span><span class=w> </span><span class=n>d</span><span class=w> </span><span class=k>ON</span><span class=w> </span><span class=n>d</span><span class=p>.</span><span class=n>uuid</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=n>m</span><span class=p>.</span><span class=n>dataset_uuid</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>WHERE</span><span class=w> </span><span class=n>m</span><span class=p>.</span><span class=n>io_type</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=s1>&#39;OUTPUT&#39;</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>      </span><span class=k>AND</span><span class=w> </span><span class=n>d</span><span class=p>.</span><span class=n>namespace_name</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=s1>&#39;s3://lake&#39;</span><span class=w> </span><span class=k>AND</span><span class=w> </span><span class=n>d</span><span class=p>.</span><span class=n>name</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=s1>&#39;orders_daily&#39;</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>UNION</span><span class=w> </span><span class=k>ALL</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>SELECT</span><span class=w> </span><span class=n>j</span><span class=p>.</span><span class=n>uuid</span><span class=p>,</span><span class=w> </span><span class=n>dn</span><span class=p>.</span><span class=n>depth</span><span class=w> </span><span class=o>+</span><span class=w> </span><span class=mi>1</span><span class=p>,</span><span class=w> </span><span class=n>dn</span><span class=p>.</span><span class=n>path</span><span class=w> </span><span class=o>||</span><span class=w> </span><span class=n>j</span><span class=p>.</span><span class=n>uuid</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>FROM</span><span class=w> </span><span class=n>down</span><span class=w> </span><span class=n>dn</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>JOIN</span><span class=w> </span><span class=n>job_versions</span><span class=w> </span><span class=n>jv</span><span class=w> </span><span class=k>ON</span><span class=w> </span><span class=n>jv</span><span class=p>.</span><span class=n>job_uuid</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=n>dn</span><span class=p>.</span><span class=n>job_id</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>JOIN</span><span class=w> </span><span class=n>job_versions_io_mapping</span><span class=w> </span><span class=n>om</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>      </span><span class=k>ON</span><span class=w> </span><span class=n>om</span><span class=p>.</span><span class=n>job_version_uuid</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=n>jv</span><span class=p>.</span><span class=n>uuid</span><span class=w> </span><span class=k>AND</span><span class=w> </span><span class=n>om</span><span class=p>.</span><span class=n>io_type</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=s1>&#39;OUTPUT&#39;</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>JOIN</span><span class=w> </span><span class=n>job_versions_io_mapping</span><span class=w> </span><span class=n>im</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>      </span><span class=k>ON</span><span class=w> </span><span class=n>im</span><span class=p>.</span><span class=n>dataset_uuid</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=n>om</span><span class=p>.</span><span class=n>dataset_uuid</span><span class=w> </span><span class=k>AND</span><span class=w> </span><span class=n>im</span><span class=p>.</span><span class=n>io_type</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=s1>&#39;INPUT&#39;</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>JOIN</span><span class=w> </span><span class=n>job_versions</span><span class=w> </span><span class=n>jv2</span><span class=w> </span><span class=k>ON</span><span class=w> </span><span class=n>jv2</span><span class=p>.</span><span class=n>uuid</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=n>im</span><span class=p>.</span><span class=n>job_version_uuid</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>JOIN</span><span class=w> </span><span class=n>jobs</span><span class=w> </span><span class=n>j</span><span class=w> </span><span class=k>ON</span><span class=w> </span><span class=n>j</span><span class=p>.</span><span class=n>uuid</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=n>jv2</span><span class=p>.</span><span class=n>job_uuid</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=w>    </span><span class=k>WHERE</span><span class=w> </span><span class=k>NOT</span><span class=w> </span><span class=p>(</span><span class=n>j</span><span class=p>.</span><span class=n>uuid</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=k>ANY</span><span class=p>(</span><span class=n>dn</span><span class=p>.</span><span class=n>path</span><span class=p>))</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=p>)</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=k>SELECT</span><span class=w> </span><span class=k>DISTINCT</span><span class=w> </span><span class=n>dn</span><span class=p>.</span><span class=n>depth</span><span class=p>,</span><span class=w> </span><span class=n>j</span><span class=p>.</span><span class=n>namespace_name</span><span class=p>,</span><span class=w> </span><span class=n>j</span><span class=p>.</span><span class=n>name</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=k>FROM</span><span class=w> </span><span class=n>down</span><span class=w> </span><span class=n>dn</span><span class=w> </span><span class=k>JOIN</span><span class=w> </span><span class=n>jobs</span><span class=w> </span><span class=n>j</span><span class=w> </span><span class=k>ON</span><span class=w> </span><span class=n>j</span><span class=p>.</span><span class=n>uuid</span><span class=w> </span><span class=o>=</span><span class=w> </span><span class=n>dn</span><span class=p>.</span><span class=n>job_id</span><span class=w>
+</span></span></span><span class=line><span class=cl><span class=k>ORDER</span><span class=w> </span><span class=k>BY</span><span class=w> </span><span class=n>dn</span><span class=p>.</span><span class=n>depth</span><span class=p>,</span><span class=w> </span><span class=n>j</span><span class=p>.</span><span class=n>name</span><span class=p>;</span></span></span></code></pre></div><p>跑出来的结果是三层，正好对上第四章那条链路：</p><div class="code-block highlight is-open show-line-numbers tw:group tw:my-2"><div class="tw:flex
+tw:flex-row
+tw:flex-1
+tw:justify-between
+tw:w-full tw:bg-bgColor-secondary"><button class="code-block-button
+tw:mx-2
+tw:flex
+tw:flex-row
+tw:flex-1" aria-hidden=true>
+<span class="tw:group-[.is-open]:rotate-90 tw:transition-[transform] tw:duration-500 tw:ease-in-out tw:print:hidden! tw:w-min tw:h-min tw:my-1 tw:mx-1"><svg class="icon" viewBox="0 0 320 512"><path d="M285.476 272.971 91.132 467.314c-9.373 9.373-24.569 9.373-33.941.0l-22.667-22.667c-9.357-9.357-9.375-24.522-.04-33.901L188.505 256 34.484 101.255c-9.335-9.379-9.317-24.544.04-33.901l22.667-22.667c9.373-9.373 24.569-9.373 33.941.0L285.475 239.03c9.373 9.372 9.373 24.568.001 33.941z"/></svg></span>
+<span class="tw:select-none tw:my-1! tw:block">text</span></button><div class=tw:flex><button class="line-number-button
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.show-line-numbers]:text-fgColor-link
+tw:print:hidden!" title="Toggle line numbers"><svg class="icon" viewBox="0 0 512 512"><path d="M61.77 401l17.5-20.15a19.92 19.92.0 005.07-14.19v-3.31C84.34 356 80.5 352 73 352H16a8 8 0 00-8 8v16a8 8 0 008 8h22.83a157.41 157.41.0 00-11 12.31l-5.61 7c-4 5.07-5.25 10.13-2.8 14.88l1.05 1.93c3 5.76 6.29 7.88 12.25 7.88h4.73c10.33.0 15.94 2.44 15.94 9.09.0 4.72-4.2 8.22-14.36 8.22a41.54 41.54.0 01-15.47-3.12c-6.49-3.88-11.74-3.5-15.6 3.12l-5.59 9.31c-3.72 6.13-3.19 11.72 2.63 15.94 7.71 4.69 20.38 9.44 37 9.44 34.16.0 48.5-22.75 48.5-44.12-.03-14.38-9.12-29.76-28.73-34.88zM496 224H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zm0-160H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16V80a16 16 0 00-16-16zm0 320H176a16 16 0 00-16 16v32a16 16 0 0016 16h320a16 16 0 0016-16v-32a16 16 0 00-16-16zM16 160h64a8 8 0 008-8v-16a8 8 0 00-8-8H64V40a8 8 0 00-8-8H32a8 8 0 00-7.14 4.42l-8 16A8 8 0 0024 64h8v64H16a8 8 0 00-8 8v16a8 8 0 008 8zm-3.91 160H80a8 8 0 008-8v-16a8 8 0 00-8-8H41.32c3.29-10.29 48.34-18.68 48.34-56.44.0-29.06-25-39.56-44.47-39.56-21.36.0-33.8 10-40.46 18.75-4.37 5.59-3 10.84 2.8 15.37l8.58 6.88c5.61 4.56 11 2.47 16.12-2.44a13.44 13.44.0 019.46-3.84c3.33.0 9.28 1.56 9.28 8.75C51 248.19.0 257.31.0 304.59v4C0 316 5.08 320 12.09 320z"/></svg></button>
+<button class="wrap-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:group-[.is-wrap]:text-fgColor-link
+tw:print:hidden!" title="Toggle code wrap"><svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg></button>
+<button class="copy-code-button
+tw:select-none
+tw:mx-2
+tw:hidden
+tw:group-[.is-open]:block
+tw:hover:text-fgColor-link
+tw:print:hidden!" title="Copy code">
+<span class="copy-icon tw:block"><svg class="icon" viewBox="0 0 448 512"><path d="M433.941 65.941l-51.882-51.882A48 48 0 00348.118.0H176c-26.51.0-48 21.49-48 48v48H48c-26.51.0-48 21.49-48 48v320c0 26.51 21.49 48 48 48h224c26.51.0 48-21.49 48-48v-48h80c26.51.0 48-21.49 48-48V99.882a48 48 0 00-14.059-33.941zM266 464H54a6 6 0 01-6-6V150a6 6 0 016-6h74v224c0 26.51 21.49 48 48 48h96v42a6 6 0 01-6 6zm128-96H182a6 6 0 01-6-6V54a6 6 0 016-6h106v88c0 13.255 10.745 24 24 24h88v202a6 6 0 01-6 6zm6-256h-64V48h9.632c1.591.0 3.117.632 4.243 1.757l48.368 48.368a6 6 0 011.757 4.243V112z"/></svg></span>
+<span class="check-icon tw:hidden"><svg class="icon" viewBox="0 0 512 512"><path d="M173.898 439.404l-166.4-166.4c-9.997-9.997-9.997-26.206.0-36.204l36.203-36.204c9.997-9.998 26.207-9.998 36.204.0L192 312.69 432.095 72.596c9.997-9.997 26.207-9.997 36.204.0l36.203 36.204c9.997 9.997 9.997 26.206.0 36.204l-294.4 294.401c-9.998 9.997-26.207 9.997-36.204-.001z"/></svg></span>
+</button>
+<button class="tw:select-none
+tw:mx-2
+tw:block
+tw:group-[.is-open]:hidden
+tw:print:hidden!" disabled aria-hidden=true><svg class="icon" viewBox="0 0 512 512"><path d="M328 256c0 39.8-32.2 72-72 72s-72-32.2-72-72 32.2-72 72-72 72 32.2 72 72zm104-72c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72zm-352 0c-39.8.0-72 32.2-72 72s32.2 72 72 72 72-32.2 72-72-32.2-72-72-72z"/></svg></button></div></div><pre style=counter-reset:codeblock class="tw:block tw:m-0 tw:p-0"><code id=codeblock-id-14 class="chroma
+tw:block!
+tw:p-0
+tw:m-0
+tw:transition-[max-height]
+tw:duration-500
+tw:ease-in-out
+tw:group-[.is-closed]:max-h-0!
+tw:group-[.is-wrap]:text-wrap
+tw:overflow-y-hidden
+tw:overflow-x-auto
+tw:scrollbar-thin"> depth |         job_ns         |             job
+-------+------------------------+-----------------------------
+     1 | spark://analytics-prod | orders_etl.sql.orders_daily
+     2 | analytics              | analytics.public.mall.daily_sales
+     3 | trino                  | refresh_materialized_view</code></pre></div><h3 id=74-三个容易搞错的地方 class=headerLink><a href=#74-%e4%b8%89%e4%b8%aa%e5%ae%b9%e6%98%93%e6%90%9e%e9%94%99%e7%9a%84%e5%9c%b0%e6%96%b9 class=header-mark></a>7.4 三个容易搞错的地方</h3><ol><li><strong>查到的默认是「当前状态」。</strong> <code>job.currentVersion</code>、<code>dataset.currentVersion</code> 给的是最新版本，历史版本藏在 <code>versions</code> 数组和 <code>runs</code> 里。做「上个月这张表的血缘是什么样」这种问题，要自己去翻版本，不能拿当前图当历史。</li><li><strong>作业跑成功不等于事件写成功。</strong> 投递失败时的行为取决于各集成的配置，可能只记一条日志了事。图上缺了一块时，先去看事件有没有真的送到后端，而不是先怀疑采集代码。</li><li><strong>别把 GraphQL 字段名当成通用契约。</strong> DataHub、OpenMetadata 各有自己的查询 API，字段名不通用；OpenLineage 事件只是它们的输入格式之一。真正跨后端通用的只有事件本身。</li></ol><p>至于后端自身的坑——比如 Marquez 0.51.1 的 <code>/api/v1/lineage</code> 只收单条事件、<code>dataset(namespace, name)</code> 拼错 SQL 别名——那是版本问题，不是协议问题，遇到查一下对应版本的 release note 就行。</p><h2 id=八边界和常见误读 class=headerLink><a href=#%e5%85%ab%e8%be%b9%e7%95%8c%e5%92%8c%e5%b8%b8%e8%a7%81%e8%af%af%e8%af%bb class=header-mark></a>八、边界和常见误读</h2><p>OpenLineage 解决的是<strong>任务运行时的血缘声明</strong>，不是所有数据治理问题的总协议。接入前值得先确认几个边界：</p><ol><li><strong>它不自动发现所有访问。</strong> 没有被 hook 或手工 emit 的读取不会出现在图里。审计用户查询，还是要看数据库审计日志。</li><li><strong>表级血缘比列级血缘成熟。</strong> <code>inputs</code> 和 <code>outputs</code> 是核心；列级血缘依赖引擎或 SQL 解析器的支持。</li><li><strong>Dataset 命名决定图能不能连。</strong> 同一张物理表在不同生产者里要有稳定的 namespace 和 name，否则格式合法也会画出孤岛。</li><li><strong>不是所有 Run 都有终态。</strong> 流式任务、常驻服务通常按窗口发快照，消费端不能只等 <code>COMPLETE</code>。</li><li><strong>Facet 能力要逐项确认。</strong> 官方文档维护了能力矩阵，但不同版本、算子和连接器的覆盖差别很大，升级前要验证你关心的 Facet。</li></ol><p>最后一个常见误读是把 OpenLineage 和数据 catalog 混为一谈。OpenLineage 负责定义「怎么说清楚一次数据加工」，Marquez 这类后端负责收集和展示，DataHub、OpenMetadata 负责把事件映射进各自的资产模型。把它当成协议看，选型和排障都会清楚很多。</p><p>如果只能带走五句话：</p><ol><li><strong>核心契约很小：Job、Run、Dataset、RunEvent。</strong> 身份和状态先稳定，细节再扩展。</li><li><strong>血缘要采运行时事实。</strong> 静态解析负责设计态，OpenLineage 补上实际执行、失败和重试。</li><li><strong>Facet 是版本化扩展点。</strong> SQL、质量、列级血缘不必挤进主 schema。</li><li><strong>命名和集成能力决定价值。</strong> 事件合法只是最低要求，图连得起来、细节够用才是目标。</li><li><strong>三种场景共用一套模型。</strong> 批处理、流、OLAP 的差异只落在 <code>jobType</code> Facet 的 <code>processingType</code> 和 <code>emissionPattern</code> 上。</li></ol><blockquote><p><strong>一句话总结</strong>：OpenLineage 只管「这次加工读了什么、写了什么」，用什么存、怎么查是后端的事；
+真正决定血缘图好不好用的，是各生产者能不能把 namespace 和 name 拼成同一套。</p></blockquote><h2 id=参考资料 class=headerLink><a href=#%e5%8f%82%e8%80%83%e8%b5%84%e6%96%99 class=header-mark></a>参考资料</h2><ul><li><a href=https://openlineage.io/ target=_blank rel="noopener noreferrer">OpenLineage 官方站点</a></li><li><a href=https://openlineage.io/docs/spec/object-model/ target=_blank rel="noopener noreferrer">Object Model 规范</a></li><li><a href=https://openlineage.io/docs/spec/run-cycle/ target=_blank rel="noopener noreferrer">Run Cycle 规范</a></li><li><a href=https://openlineage.io/docs/spec/naming/ target=_blank rel="noopener noreferrer">Naming 规范</a></li><li><a href=https://openlineage.io/spec/facets/2-0-4/JobTypeJobFacet.json target=_blank rel="noopener noreferrer">Job Type Facet</a></li><li><a href=https://openlineage.io/docs/client/python/configuration target=_blank rel="noopener noreferrer">Python 客户端配置</a></li><li><a href=https://openlineage.io/docs/integrations/ target=_blank rel="noopener noreferrer">OpenLineage 集成文档</a></li><li><a href=https://airflow.apache.org/docs/apache-airflow-providers-openlineage/stable/index.html target=_blank rel="noopener noreferrer">Airflow provider 文档</a></li><li><a href=https://openlineage.io/docs/integrations/dbt/ target=_blank rel="noopener noreferrer">dbt 集成文档</a></li><li><a href=https://openlineage.io/docs/integrations/flink/about/ target=_blank rel="noopener noreferrer">Flink 集成文档</a></li><li><a href=https://openlineage.io/docs/integrations/trino/ target=_blank rel="noopener noreferrer">Trino 集成文档</a></li><li><a href=https://openlineage.io/docs/integrations/presto/ target=_blank rel="noopener noreferrer">Presto 集成文档</a></li><li><a href=https://marquezproject.ai/ target=_blank rel="noopener noreferrer">Marquez 项目</a></li><li><a href=https://github.com/MarquezProject/marquez/blob/main/api/src/main/resources/schema.graphqls target=_blank rel="noopener noreferrer">Marquez 的 GraphQL schema</a></li><li><a href=https://github.com/datahub-project/datahub/blob/master/docs/lineage/openlineage.md target=_blank rel="noopener noreferrer">DataHub 的 OpenLineage 集成</a></li><li><a href=https://docs.open-metadata.org/how-to-guides/data-lineage/openlineage target=_blank rel="noopener noreferrer">OpenMetadata 的 OpenLineage 兼容性</a></li></ul></div><h2>相关内容</h2><div class=related-container><div class=related-item-container><div class=related-image><a href=/posts/2026/10/4d7e943a/><img src=/feature-images/monitor.webp alt="从 RunEvent、Job、Dataset 到 Facet：拆开 OpenLineage 的事件契约，说明它如何把调度器、引擎和 catalog 的血缘接到同一张图上，以及接入时的边界和常见误读。" height=200 width=400></a></div><h2 class=related-title><a href=/posts/2026/10/4d7e943a/>可观测性三支柱：链路追踪、指标与日志的落地实践</a></h2></div></div><div class="sponsor tw:print:hidden"><div class=sponsor-avatar></div><p class=sponsor-bio><em>如果你觉得这篇文章对你有所帮助，请我一杯咖啡吧~</em></p><div class=sponsor-custom><div style=display:flex;justify-content:center;gap:30px><div style=text-align:center><img src=/images/weixinpay.webp alt=微信支付 style=width:200px;height:auto;border-radius:8px><span style=display:block;margin-top:10px;font-size:14px;color:#666>微信支付</span></div><div style=text-align:center><img src=/images/alpay.webp alt=支付宝 style=width:200px;height:auto;border-radius:8px><span style=display:block;margin-top:10px;font-size:14px;color:#666>支付宝</span></div></div></div></div><div class=post-footer id=post-footer><div class=post-info><div class=post-info-line><div class=post-info-mod><span>更新于 2026-12-28</span></div><div class=post-info-license></div></div><div class="post-info-line tw:print:hidden!"><div class=post-info-md></div><div class=post-info-share><button title="分享到 Instapaper" data-sharer=instapaper data-url=http://www.victorchu.info/posts/2026/12/42e4546a/ data-title=OpenLineage：给数据链路定一种通用事件语言 data-description="从 RunEvent、Job、Dataset 到 Facet：拆开 OpenLineage 的事件契约，说明它如何把调度器、引擎和 catalog 的血缘接到同一张图上，以及接入时的边界和常见误读。"><svg class="icon" role="img" viewBox="0 0 24 24"><title>Instapaper</title><path d="M14.766 20.259c0 1.819.271 2.089 2.934 2.292V24H6.301v-1.449c2.666-.203 2.934-.473 2.934-2.292V3.708c0-1.784-.27-2.089-2.934-2.292V0h11.398v1.416c-2.662.203-2.934.506-2.934 2.292v16.551z"/></svg></button><button title="分享到 Pocket" data-sharer=pocket data-url=http://www.victorchu.info/posts/2026/12/42e4546a/><svg class="icon" viewBox="0 0 448 512"><path d="M407.6 64h-367C18.5 64 0 82.5.0 104.6v135.2C0 364.5 99.7 464 224.2 464c124 0 223.8-99.5 223.8-224.2V104.6c0-22.4-17.7-40.6-40.4-40.6zm-162 268.5c-12.4 11.8-31.4 11.1-42.4.0C89.5 223.6 88.3 227.4 88.3 209.3c0-16.9 13.8-30.7 30.7-30.7 17 0 16.1 3.8 105.2 89.3 90.6-86.9 88.6-89.3 105.5-89.3 16.9.0 30.7 13.8 30.7 30.7.0 17.8-2.9 15.7-114.8 123.2z"/></svg></button><button title="分享到 Flipboard" data-sharer=flipboard data-url=http://www.victorchu.info/posts/2026/12/42e4546a/ data-title=OpenLineage：给数据链路定一种通用事件语言><svg class="icon" viewBox="0 0 448 512"><path d="M0 32v448h448V32H0zm358.4 179.2h-89.6v89.6h-89.6v89.6H89.6V121.6h268.8v89.6z"/></svg></button><button title="分享到 微博" data-sharer=weibo data-url=http://www.victorchu.info/posts/2026/12/42e4546a/ data-title=OpenLineage：给数据链路定一种通用事件语言 data-image=/feature-images/architecture.webp><svg class="icon" viewBox="0 0 512 512"><path d="M407 177.6c7.6-24-13.4-46.8-37.4-41.7-22 4.8-28.8-28.1-7.1-32.8 50.1-10.9 92.3 37.1 76.5 84.8-6.8 21.2-38.8 10.8-32-10.3zM214.8 446.7C108.5 446.7.0 395.3.0 310.4c0-44.3 28-95.4 76.3-143.7C176 67 279.5 65.8 249.9 161c-4 13.1 12.3 5.7 12.3 6 79.5-33.6 140.5-16.8 114 51.4-3.7 9.4 1.1 10.9 8.3 13.1 135.7 42.3 34.8 215.2-169.7 215.2zm143.7-146.3c-5.4-55.7-78.5-94-163.4-85.7-84.8 8.6-148.8 60.3-143.4 116s78.5 94 163.4 85.7c84.8-8.6 148.8-60.3 143.4-116zM347.9 35.1c-25.9 5.6-16.8 43.7 8.3 38.3 72.3-15.2 134.8 52.8 111.7 124-7.4 24.2 29.1 37 37.4 12 31.9-99.8-55.1-195.9-157.4-174.3zm-78.5 311c-17.1 38.8-66.8 60-109.1 46.3-40.8-13.1-58-53.4-40.3-89.7 17.7-35.4 63.1-55.4 103.4-45.1 42 10.8 63.1 50.2 46 88.5zm-86.3-30c-12.9-5.4-30 .3-38 12.9-8.3 12.9-4.3 28 8.6 34 13.1 6 30.8.3 39.1-12.9 8-13.1 3.7-28.3-9.7-34zm32.6-13.4c-5.1-1.7-11.4.6-14.3 5.4-2.9 5.1-1.4 10.6 3.7 12.9 5.1 2 11.7-.3 14.6-5.4 2.8-5.2 1.1-10.9-4-12.9z"/></svg></button><button title="分享到 Evernote" data-sharer=evernote data-url=http://www.victorchu.info/posts/2026/12/42e4546a/ data-title=OpenLineage：给数据链路定一种通用事件语言><svg class="icon" viewBox="0 0 384 512"><path d="M120.82 132.21c1.6 22.31-17.55 21.59-21.61 21.59-68.93.0-73.64-1-83.58 3.34-.56.22-.74.0-.37-.37L123.79 46.45c.38-.37.6-.22.38.37-4.35 9.99-3.35 15.09-3.35 85.39zm79 308c-14.68-37.08 13-76.93 52.52-76.62 17.49.0 22.6 23.21 7.95 31.42-6.19 3.3-24.95 1.74-25.14 19.2-.05 17.09 19.67 25 31.2 24.89A45.64 45.64.0 00312 393.45v-.08c0-11.63-7.79-47.22-47.54-55.34-7.72-1.54-65-6.35-68.35-50.52-3.74 16.93-17.4 63.49-43.11 69.09-8.74 1.94-69.68 7.64-112.92-36.77.0.0-18.57-15.23-28.23-57.95-3.38-15.75-9.28-39.7-11.14-62 0-18 11.14-30.45 25.07-32.2 81 0 90 2.32 101-7.8 9.82-9.24 7.8-15.5 7.8-102.78 1-8.3 7.79-30.81 53.41-24.14 6 .86 31.91 4.18 37.48 30.64l64.26 11.15c20.43 3.71 70.94 7 80.6 57.94 22.66 121.09 8.91 238.46 7.8 238.46C362.15 485.53 267.06 480 267.06 480c-18.95-.23-54.25-9.4-67.27-39.83zm80.94-204.84c-1 1.92-2.2 6 .85 7 14.09 4.93 39.75 6.84 45.88 5.53 3.11-.25 3.05-4.43 2.48-6.65-3.53-21.85-40.83-26.5-49.24-5.92z"/></svg></button></div></div></div><div class=post-info-more><div class=post-tags><svg class="icon" viewBox="0 0 640 512"><path d="M497.941 225.941 286.059 14.059A48 48 0 00252.118.0H48C21.49.0.0 21.49.0 48v204.118a48 48 0 0014.059 33.941l211.882 211.882c18.744 18.745 49.136 18.746 67.882.0l204.118-204.118c18.745-18.745 18.745-49.137.0-67.882zM112 160c-26.51.0-48-21.49-48-48s21.49-48 48-48 48 21.49 48 48-21.49 48-48 48zm513.941 133.823L421.823 497.941c-18.745 18.745-49.137 18.745-67.882.0l-.36-.36L527.64 323.522c16.999-16.999 26.36-39.6 26.36-63.64s-9.362-46.641-26.36-63.64L331.397.0h48.721a48 48 0 0133.941 14.059l211.882 211.882c18.745 18.745 18.745 49.137.0 67.882z"/></svg>&nbsp;<a href=/tags/openlineage/>OpenLineage</a>,&nbsp;<a href=/tags/metadata/>Metadata</a>,&nbsp;<a href=/tags/data-governance/>Data Governance</a>,&nbsp;<a href=/tags/observability/>Observability</a></div><div class=tw:print:hidden!><span><button class="tw:text-fgColor-link-muted tw:hover:text-fgColor-link-muted-hover" onclick=window.history.back()>返回</button></span>&nbsp;|&nbsp;<span><a href=/>主页</a></span></div></div><div class="post-nav tw:print:hidden"><a href=/posts/2026/12/63080123/ class=prev rel=prev title="DAGScheduler 怎么调度：一个 Action 之后的线程、Stage 状态机与失败重试"><svg class="icon" viewBox="0 0 256 512"><path d="M31.7 239l136-136c9.4-9.4 24.6-9.4 33.9.0l22.6 22.6c9.4 9.4 9.4 24.6.0 33.9L127.9 256l96.4 96.4c9.4 9.4 9.4 24.6.0 33.9L201.7 409c-9.4 9.4-24.6 9.4-33.9.0l-136-136c-9.5-9.4-9.5-24.6-.1-34z"/></svg>DAGScheduler 怎么调度：一个 Action 之后的线程、Stage 状态机与失败重试</a>
+<a href=/posts/2026/12/0353ec76/ class=next rel=next title="What Every Programmer Should Know Computer 006">What Every Programmer Should Know Computer 006<svg class="icon" viewBox="0 0 256 512"><path d="M224.3 273l-136 136c-9.4 9.4-24.6 9.4-33.9.0l-22.6-22.6c-9.4-9.4-9.4-24.6.0-33.9l96.4-96.4-96.4-96.4c-9.4-9.4-9.4-24.6.0-33.9L54.3 103c9.4-9.4 24.6-9.4 33.9.0l136 136c9.5 9.4 9.5 24.6.1 34z"/></svg></a></div></div><div id=comments class="tw:print:hidden! tw:pt-32 tw:pb-8"><div id=giscus></div><noscript>Please enable JavaScript to view the comments powered by <a href=https://giscus.app/>giscus</a>.</noscript></div></article></main><footer class=footer><div class=footer-container><div class=footer-line>由 <a href=https://gohugo.io/ target=_blank rel="noopener noreferrer" title="Hugo 0.171.0">Hugo</a> 强力驱动&nbsp;|&nbsp;本网站由<a href=https://pages.cloudflare.com/ rel=noopener target=_blank>Cloudflare Pages</a>提供 CDN加速/云存储服务&nbsp;|&nbsp;主题 - <a href=https://github.com/HEIGE-PCloud/DoIt target=_blank rel="noopener noreferrer" title="DoIt 1.0.2"><svg class="icon" viewBox="0 0 576 512"><path d="M402.3 344.9l32-32c5-5 13.7-1.5 13.7 5.7V464c0 26.5-21.5 48-48 48H48c-26.5.0-48-21.5-48-48V112c0-26.5 21.5-48 48-48h273.5c7.1.0 10.7 8.6 5.7 13.7l-32 32c-1.5 1.5-3.5 2.3-5.7 2.3H48v352h352V350.5c0-2.1.8-4.1 2.3-5.6zm156.6-201.8L296.3 405.7l-90.4 10c-26.2 2.9-48.5-19.2-45.6-45.6l10-90.4L432.9 17.1c22.9-22.9 59.9-22.9 82.7.0l43.2 43.2c22.9 22.9 22.9 60 .1 82.8zM460.1 174 402 115.9 216.2 301.8l-7.3 65.3 65.3-7.3L460.1 174zm64.8-79.7-43.2-43.2c-4.1-4.1-10.8-4.1-14.8.0L436 82l58.1 58.1 30.9-30.9c4-4.2 4-10.8-.1-14.9z"/></svg> DoIt</a></div><div class=footer-line><svg class="icon" viewBox="0 0 512 512"><path d="M256 8C119.033 8 8 119.033 8 256s111.033 248 248 248 248-111.033 248-248S392.967 8 256 8zm0 448c-110.532.0-2e2-89.451-2e2-2e2.0-110.531 89.451-2e2 2e2-2e2 110.532.0 2e2 89.451 2e2 2e2.0 110.532-89.451 2e2-2e2 2e2zm107.351-101.064c-9.614 9.712-45.53 41.396-104.065 41.396-82.43.0-140.484-61.425-140.484-141.567.0-79.152 60.275-139.401 139.762-139.401 55.531.0 88.738 26.62 97.593 34.779a11.965 11.965.0 011.936 15.322l-18.155 28.113c-3.841 5.95-11.966 7.282-17.499 2.921-8.595-6.776-31.814-22.538-61.708-22.538-48.303.0-77.916 35.33-77.916 80.082.0 41.589 26.888 83.692 78.277 83.692 32.657.0 56.843-19.039 65.726-27.225 5.27-4.857 13.596-4.039 17.82 1.738l19.865 27.17a11.947 11.947.0 01-1.152 15.518z"/></svg>2016 - 2026<span class=author>&nbsp;<a href=/ target=_blank rel="noopener noreferrer">victorchutian</a></span>&nbsp;|&nbsp;<span class=license><a rel="license external nofollow noopener noreferrer" href=https://creativecommons.org/licenses/by-nc/4.0/ target=_blank>CC BY-NC 4.0</a></span><span class=icp-splitter>&nbsp;|&nbsp;</span><br class=icp-br><span class=icp><a href=https://beian.miit.gov.cn/ rel=noopener target=_blank>浙 ICP 备 18037908 号 - 1 </a></span><span class=icp-splitter>&nbsp;|&nbsp;</span><span class=icp><img src=/images/gongan.webp alt style=display:inline-block;vertical-align:middle><a href="https://beian.mps.gov.cn/#/query/webSearch?code=33010902002043" rel=noopener target=_blank>浙公网安备 33010902002043 号</a></span></div><div class=footer-line><script async src=https://busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js></script><span class=post-meta-item id=busuanzi_container_site_pv style=display:inline><span class=post-meta-item-icon><svg class="icon" viewBox="0 0 576 512"><path d="M288 144a110.94 110.94.0 00-31.24 5 55.4 55.4.0 017.24 27 56 56 0 01-56 56 55.4 55.4.0 01-27-7.24A111.71 111.71.0 10288 144zm284.52 97.4C518.29 135.59 410.93 64 288 64S57.68 135.64 3.48 241.41a32.35 32.35.0 000 29.19C57.71 376.41 165.07 448 288 448s230.32-71.64 284.52-177.41a32.35 32.35.0 000-29.19zM288 4e2c-98.65.0-189.09-55-237.93-144C98.91 167 189.34 112 288 112s189.09 55 237.93 144C477.1 345 386.66 4e2 288 4e2z"/></svg></span>
+<span class=site-pv title=总访问量><span id=busuanzi_value_site_pv></span></span></span></div><div class=footer-line></div></div></footer><div class="tw:print:hidden! tw:flex tw:flex-col tw:fixed tw:right-4 tw:bottom-4 tw:gap-2"><a href=#back-to-top id=back-to-top-button class="tw:transition-opacity tw:opacity-0 tw:block tw:bg-bgColor-secondary tw:rounded-full" style=padding:.6rem;line-height:1.3rem;font-size:1rem title=回到顶部><svg class="icon" viewBox="0 0 448 512"><path d="M34.9 289.5l-22.2-22.2c-9.4-9.4-9.4-24.6.0-33.9L207 39c9.4-9.4 24.6-9.4 33.9.0l194.3 194.3c9.4 9.4 9.4 24.6.0 33.9L413 289.4c-9.5 9.5-25 9.3-34.3-.4L264 168.6V456c0 13.3-10.7 24-24 24h-32c-13.3.0-24-10.7-24-24V168.6L69.2 289.1c-9.3 9.8-24.8 10-34.3.4z"/></svg>
+</a><button id=toc-drawer-button class="tw:block tw:bg-bgColor-secondary tw:rounded-full tw:md:hidden" style=padding:.6rem;line-height:1.3rem;font-size:1rem>
+<svg class="icon" viewBox="0 0 448 512"><path d="M16 132h416c8.837.0 16-7.163 16-16V76c0-8.837-7.163-16-16-16H16C7.163 60 0 67.163.0 76v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16zm0 160h416c8.837.0 16-7.163 16-16v-40c0-8.837-7.163-16-16-16H16c-8.837.0-16 7.163-16 16v40c0 8.837 7.163 16 16 16z"/></svg>
+</button><a href=#comments id=view-comments class="tw:block tw:bg-bgColor-secondary tw:rounded-full" style=padding:.6rem;line-height:1.3rem;font-size:1rem title=查看评论>
+<svg class="icon" viewBox="0 0 512 512"><path d="M256 32C114.6 32 0 125.1.0 240c0 49.6 21.4 95 57 130.7C44.5 421.1 2.7 466 2.2 466.5c-2.2 2.3-2.8 5.7-1.5 8.7S4.8 480 8 480c66.3.0 116-31.8 140.6-51.4 32.7 12.3 69 19.4 107.4 19.4 141.4.0 256-93.1 256-208S397.4 32 256 32z"/></svg></a></div><script type=module>
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+    mermaid.initialize({ startOnLoad: true, theme: (window.theme === 'dark' ? 'dark' : 'default') });
+</script><link rel=stylesheet href=/lib/katex/katex.min.91de51b2a3c53578693b4aaa70414d37.css integrity="md5-kd5RsqPFNXhpO0qqcEFNNw=="><link rel=preload as=style onload='this.onload=null,this.rel="stylesheet"' href=/lib/katex/copy-tex.min.727189e34fc67f1c2e7020d67aada5dc.css integrity="md5-cnGJ40/GfxwucCDWeq2l3A=="><noscript><link rel=stylesheet href=/lib/katex/copy-tex.min.727189e34fc67f1c2e7020d67aada5dc.css integrity="md5-cnGJ40/GfxwucCDWeq2l3A=="></noscript><script>window.config={"algoliasearch.min.js":"/lib/algoliasearch/algoliasearch-lite.umd.min.js","autocomplete.min.js":"/lib/autocomplete/autocomplete.min.js",comment:{giscus:{darkTheme:"catppuccin_frappe",dataCategory:"Announcements",dataCategoryId:"DIC_kwDORI9uYs4C15sc",dataEmitMetadata:"0",dataInputPosition:"top",dataLang:"zh-CN",dataLoading:"lazy",dataMapping:"pathname",dataReactionsEnabled:"1",dataRepo:"chutian0610/blog-comment",dataRepoId:"R_kgDORI9uYg",dataStrict:"0",lightTheme:"catppuccin_latte"}},data:{"desktop-header-typeit":"Victor's Code Journey","mobile-header-typeit":"Victor's Code Journey"},math:{delimiters:[{display:!0,left:"$$",right:"$$"},{display:!1,left:"$",right:"$"}],strict:!1},search:{algoliaAppID:"X9UOD4FSUP",algoliaIndex:"hugo",algoliaSearchKey:"fa32db1f02073025c69da8ebad0a6aa6",highlightTag:"em",maxResultLength:10,noResultsFound:"没有找到结果",snippetLength:50,type:"algolia"},sharerjs:!0,typeit:{cursorChar:null,cursorSpeed:null,data:{"desktop-header-typeit":["desktop-header-typeit"],"mobile-header-typeit":["mobile-header-typeit"]},duration:null,speed:null}}</script><script src=/lib/sharer/sharer.min.b834cfb885a9d1d9cc75ca8215372179.js integrity="md5-uDTPuIWp0dnMdcqCFTcheQ=="></script><script src=/lib/typeit/typeit.min.4297640b5eb76c2398632d6ec76a9f01.js integrity="md5-QpdkC163bCOYYy1ux2qfAQ=="></script><script src=/lib/katex/katex.min.45b33a9a36cb61ee90ff56f18e6cd422.js integrity="md5-RbM6mjbLYe6Q/1bxjmzUIg==" defer></script><script src=/lib/katex/auto-render.min.2499f8f84f6a72af275029af0206a56b.js integrity="md5-JJn4+E9qcq8nUCmvAgalaw==" defer></script><script src=/lib/katex/copy-tex.min.a0fd9fa48b9c1d387d2d59e0ddfadee1.js integrity="md5-oP2fpIucHTh9LVng3fre4Q==" defer></script><script src=/lib/katex/mhchem.min.0dafd1efdb3e2ee74d40d34ad711e1c3.js integrity="md5-Da/R79s+LudNQNNK1xHhww==" defer></script><script src=/js/katex.min.fe553ffa3b198412a148ec69e7a0879f.js integrity="md5-/lU/+jsZhBKhSOxp56CHnw==" defer></script><script src=/js/theme.min.e5b0e30da2a9e7865d1031d0694f0720.js integrity="md5-5bDjDaKp54ZdEDHQaU8HIA==" defer></script><script src=/js/giscus.min.0a8d3dd523c6e5ceba801eb2d1638101.js integrity="md5-Co091SPG5c66gB6y0WOBAQ==" defer></script><script type=speculationrules>
+  {
+    "prerender": [
+      {
+        "where": { "href_matches": "/*" },
+        "eagerness": "moderate"
+      }
+    ]
+  }
+</script></body></html>

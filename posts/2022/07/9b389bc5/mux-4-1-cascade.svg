@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="400" viewBox="0 0 700 400" role="img" aria-label="4-1 多路复用器由三个 2-1 多路复用器级联而成">
+  <title>4-1 多路复用器由三个 2-1 多路复用器级联而成</title>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+    <!-- 一级的两个 2-1 与二级的 2-1 -->
+    <path d="M140,40 L246,62 L246,118 L140,140 Z"/>
+    <path d="M140,200 L246,222 L246,278 L140,300 Z"/>
+    <path d="M430,110 L546,132 L546,208 L430,230 Z"/>
+
+    <!-- 数据输入 -->
+    <path d="M75,70 L138,70"/>
+    <path d="M75,110 L138,110"/>
+    <path d="M75,230 L138,230"/>
+    <path d="M75,270 L138,270"/>
+
+    <!-- 一级输出接到二级 -->
+    <path d="M246,90 L340,90 L340,140 L428,140" marker-end="url(#arrow)"/>
+    <path d="M246,250 L340,250 L340,200 L428,200" marker-end="url(#arrow)"/>
+
+    <!-- SEL0 同时喂一级两个多路复用器 -->
+    <path d="M40,352 L40,160 L246,160 L246,121" marker-end="url(#arrow)"/>
+    <path d="M40,320 L246,320 L246,281" marker-end="url(#arrow)"/>
+
+    <!-- SEL1 喂二级 -->
+    <path d="M546,352 L546,211" marker-end="url(#arrow)"/>
+
+    <!-- 输出 -->
+    <path d="M546,170 L638,170" marker-end="url(#arrow)"/>
+  </g>
+
+  <g fill="currentColor" font-family="Helvetica, Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="15">
+    <circle cx="40" cy="320" r="3.5"/>
+    <text x="70" y="75" text-anchor="end">I0</text>
+    <text x="70" y="115" text-anchor="end">I1</text>
+    <text x="70" y="235" text-anchor="end">I2</text>
+    <text x="70" y="275" text-anchor="end">I3</text>
+    <text x="40" y="374" text-anchor="middle">SEL0</text>
+    <text x="546" y="374" text-anchor="middle">SEL1</text>
+    <text x="190" y="97" text-anchor="middle">2-1 MUX</text>
+    <text x="190" y="257" text-anchor="middle">2-1 MUX</text>
+    <text x="485" y="176" text-anchor="middle">2-1 MUX</text>
+    <text x="646" y="175">OUT</text>
+  </g>
+</svg>

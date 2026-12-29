@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="360" viewBox="0 0 700 360" role="img" aria-label="1-2 多路分配器电路">
+  <title>1-2 多路分配器电路</title>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+    <!-- DATA 一分为二 -->
+    <path d="M75,100 L278,100"/>
+    <path d="M85,100 L85,210 L278,210"/>
+
+    <!-- 两个与门 -->
+    <path d="M280,60 L310,60 A40,40 0 0 1 310,140 L280,140 Z"/>
+    <path d="M280,170 L310,170 A40,40 0 0 1 310,250 L280,250 Z"/>
+
+    <!-- 输出 -->
+    <path d="M350,100 L598,100" marker-end="url(#arrow)"/>
+    <path d="M350,210 L598,210" marker-end="url(#arrow)"/>
+
+    <!-- 非门：SEL 进来，NOT SEL 送给上面的与门（跨过 DATA 分支时绕个小弯） -->
+    <path d="M10,320 L70,320 L40,280 Z"/>
+    <circle cx="40" cy="274" r="6"/>
+    <path d="M40,268 L40,150 L78,150 A8,8 0 0 1 94,150 L295,150 L295,141" marker-end="url(#arrow)"/>
+
+    <!-- SEL 直接送给下面的与门 -->
+    <path d="M40,330 L295,330 L295,253" marker-end="url(#arrow)"/>
+    <path d="M40,338 L40,322"/>
+  </g>
+
+  <g fill="currentColor" font-family="Helvetica, Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="15">
+    <circle cx="40" cy="330" r="3.5"/>
+    <circle cx="85" cy="100" r="3.5"/>
+    <text x="68" y="105" text-anchor="end">DATA</text>
+    <text x="40" y="356" text-anchor="middle">SEL</text>
+    <text x="40" y="262" text-anchor="middle" font-size="13">NOT</text>
+    <text x="300" y="105" text-anchor="middle" font-size="13">AND</text>
+    <text x="300" y="215" text-anchor="middle" font-size="13">AND</text>
+    <text x="608" y="105">OUT0</text>
+    <text x="608" y="215">OUT1</text>
+  </g>
+</svg>

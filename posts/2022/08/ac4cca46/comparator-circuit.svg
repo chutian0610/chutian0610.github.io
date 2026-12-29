@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="620" height="392" viewBox="0 0 620 392" role="img" aria-label="比较器的电路实现：上面是一位比较单元，下面是 8 位级联">
+  <title>比较器的电路实现</title>
+  <defs>
+    <marker id="cmp-arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+    <!-- 上半部分：一位比较单元 -->
+    <rect x="150" y="46" width="76" height="34" rx="4"/>
+    <rect x="95" y="86" width="46" height="30" rx="4"/>
+    <rect x="150" y="130" width="76" height="34" rx="4"/>
+
+    <path d="M48,54 L150,54"/>
+    <path d="M48,54 L48,142 L150,142"/>
+    <path d="M85,100 L95,100"/>
+    <path d="M141,101 L141,72 L150,72"/>
+    <path d="M141,101 L141,156 L150,156"/>
+    <path d="M226,63 L268,63" marker-end="url(#cmp-arrow)"/>
+    <path d="M226,147 L268,147" marker-end="url(#cmp-arrow)"/>
+
+    <!-- 下半部分：8 位级联 -->
+    <path d="M60,224 L500,224"/>
+    <path d="M60,252 L500,252"/>
+    <path d="M112,224 L112,276"/>
+    <path d="M138,252 L138,276"/>
+    <path d="M212,224 L212,276"/>
+    <path d="M238,252 L238,276"/>
+    <path d="M312,224 L312,276"/>
+    <path d="M338,252 L338,276"/>
+    <path d="M442,224 L442,276"/>
+    <path d="M468,252 L468,276"/>
+
+    <rect x="90" y="276" width="80" height="80" rx="4"/>
+    <rect x="190" y="276" width="80" height="80" rx="4"/>
+    <rect x="290" y="276" width="80" height="80" rx="4"/>
+    <rect x="420" y="276" width="80" height="80" rx="4"/>
+
+    <path d="M56,292 L90,292" marker-end="url(#cmp-arrow)"/>
+    <path d="M56,340 L90,340" marker-end="url(#cmp-arrow)"/>
+    <path d="M170,292 L190,292" marker-end="url(#cmp-arrow)"/>
+    <path d="M170,340 L190,340" marker-end="url(#cmp-arrow)"/>
+    <path d="M270,292 L290,292" marker-end="url(#cmp-arrow)"/>
+    <path d="M270,340 L290,340" marker-end="url(#cmp-arrow)"/>
+    <path d="M500,292 L540,292" marker-end="url(#cmp-arrow)"/>
+    <path d="M500,340 L540,340" marker-end="url(#cmp-arrow)"/>
+  </g>
+
+  <g fill="currentColor" font-family="Helvetica, Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13">
+    <text x="20" y="30" font-weight="bold">一位比较单元</text>
+    <text x="188" y="67" text-anchor="middle">XNOR</text>
+    <text x="118" y="105" text-anchor="middle">NOT</text>
+    <text x="188" y="151" text-anchor="middle">AND</text>
+    <text x="20" y="58">a</text>
+    <text x="60" y="104">b</text>
+    <text x="274" y="67">eq</text>
+    <text x="274" y="151">gt</text>
+
+    <text x="20" y="200" font-weight="bold">8 位级联</text>
+    <text x="120" y="218">a[7..0]</text>
+    <text x="120" y="244">b[7..0]</text>
+    <text x="130" y="322" text-anchor="middle">位 7</text>
+    <text x="230" y="322" text-anchor="middle">位 6</text>
+    <text x="330" y="322" text-anchor="middle">位 5</text>
+    <text x="405" y="322" text-anchor="middle">⋯</text>
+    <text x="460" y="322" text-anchor="middle">位 0</text>
+    <text x="52" y="286" text-anchor="end">E = 1</text>
+    <text x="52" y="334" text-anchor="end">G = 0</text>
+    <text x="180" y="284" text-anchor="middle">E</text>
+    <text x="180" y="358" text-anchor="middle">G</text>
+    <text x="548" y="288">equal</text>
+    <text x="548" y="336">'a' larger</text>
+  </g>
+</svg>

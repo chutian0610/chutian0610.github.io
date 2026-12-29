@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="620" height="300" viewBox="0 0 620 300" role="img" aria-label="地址译码：8 位地址装进 MAR，高 4 位选行、低 4 位选列，行线与列线相交的那一格被选中">
+  <title>地址怎么选中一格</title>
+  <defs>
+    <marker id="ram-arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L9,4.5 L0,9 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+    <!-- MAR 与两条译码通路 -->
+    <rect x="60" y="150" width="90" height="50" rx="4"/>
+    <path d="M20,175 L58,175" marker-end="url(#ram-arrow)"/>
+    <path d="M105,150 L105,30 L436,30" marker-end="url(#ram-arrow)"/>
+    <path d="M150,170 L210,170 L210,140 L276,140" marker-end="url(#ram-arrow)"/>
+
+    <!-- 两个译码器 -->
+    <rect x="440" y="10" width="160" height="40" rx="4"/>
+    <rect x="280" y="60" width="110" height="160" rx="4"/>
+
+    <path d="M390,60 L440,60"/>
+    <path d="M390,70 L440,70"/>
+    <path d="M390,80 L440,80"/>
+    <path d="M390,90 L440,90"/>
+    <path d="M390,100 L440,100"/>
+    <path d="M390,110 L440,110"/>
+    <path d="M390,120 L440,120"/>
+    <path d="M390,130 L440,130"/>
+    <path d="M390,140 L440,140"/>
+    <path d="M390,150 L440,150"/>
+    <path d="M390,160 L440,160"/>
+    <path d="M390,170 L440,170"/>
+    <path d="M390,180 L440,180"/>
+    <path d="M390,190 L440,190"/>
+    <path d="M390,200 L440,200"/>
+    <path d="M390,210 L440,210"/>
+    <path d="M450,50 L450,60"/>
+    <path d="M460,50 L460,60"/>
+    <path d="M470,50 L470,60"/>
+    <path d="M480,50 L480,60"/>
+    <path d="M490,50 L490,60"/>
+    <path d="M500,50 L500,60"/>
+    <path d="M510,50 L510,60"/>
+    <path d="M520,50 L520,60"/>
+    <path d="M530,50 L530,60"/>
+    <path d="M540,50 L540,60"/>
+    <path d="M550,50 L550,60"/>
+    <path d="M560,50 L560,60"/>
+    <path d="M570,50 L570,60"/>
+    <path d="M580,50 L580,60"/>
+    <path d="M590,50 L590,60"/>
+    <path d="M600,50 L600,60"/>
+    <path d="M440,60 L440,220"/>
+    <path d="M450,60 L450,220"/>
+    <path d="M460,60 L460,220"/>
+    <path d="M470,60 L470,220"/>
+    <path d="M480,60 L480,220"/>
+    <path d="M490,60 L490,220"/>
+    <path d="M500,60 L500,220"/>
+    <path d="M510,60 L510,220"/>
+    <path d="M520,60 L520,220"/>
+    <path d="M530,60 L530,220"/>
+    <path d="M540,60 L540,220"/>
+    <path d="M550,60 L550,220"/>
+    <path d="M560,60 L560,220"/>
+    <path d="M570,60 L570,220"/>
+    <path d="M580,60 L580,220"/>
+    <path d="M590,60 L590,220"/>
+    <path d="M600,60 L600,220"/>
+    <path d="M440,60 L600,60"/>
+    <path d="M440,70 L600,70"/>
+    <path d="M440,80 L600,80"/>
+    <path d="M440,90 L600,90"/>
+    <path d="M440,100 L600,100"/>
+    <path d="M440,110 L600,110"/>
+    <path d="M440,120 L600,120"/>
+    <path d="M440,130 L600,130"/>
+    <path d="M440,140 L600,140"/>
+    <path d="M440,150 L600,150"/>
+    <path d="M440,160 L600,160"/>
+    <path d="M440,170 L600,170"/>
+    <path d="M440,180 L600,180"/>
+    <path d="M440,190 L600,190"/>
+    <path d="M440,200 L600,200"/>
+    <path d="M440,210 L600,210"/>
+    <path d="M440,220 L600,220"/>
+    <!-- 被选中的那一格 -->
+    <circle cx="510" cy="170" r="4.5" fill="currentColor" stroke="none"/>
+    <path d="M514,170 L556,244" stroke-dasharray="4 3" stroke-width="1"/>
+  </g>
+
+  <g fill="currentColor" font-family="Helvetica, Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13">
+    <text x="105" y="180" text-anchor="middle">MAR</text>
+    <text x="12" y="146" font-size="12">8 位地址</text>
+    <text x="228" y="24" font-size="12">低 4 位</text>
+    <text x="216" y="132" font-size="12">高 4 位</text>
+    <text x="520" y="34" text-anchor="middle">4×16 列译码器</text>
+    <text x="335" y="132" text-anchor="middle">4×16</text>
+    <text x="335" y="152" text-anchor="middle">行译码器</text>
+    <text x="600" y="264" text-anchor="end" font-size="12">行线横穿每一行，列线竖穿每一列；</text>
+    <text x="600" y="282" text-anchor="end" font-size="12">两线相交的那一格，就是地址选中的存储单元</text>
+  </g>
+</svg>
